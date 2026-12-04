@@ -51,6 +51,7 @@ import BackupReminder from './BackupReminder';
 import ThemeToggle from './ThemeToggle';
 import { recordDriveBackup } from '../lib/backupReminder';
 import { NSAT } from '../lib/nsatToken';
+import { confirmMessengerWalletLink, readMessengerWalletLink } from '../lib/messengerWalletLink.js';
 
 // Full transactional Web Wallet rendered in the ORIGINAL DESKTOP WALLET
 // DESIGN (canonical source: nsat-core desktop/satoshicore-wallet
@@ -205,6 +206,10 @@ export default function WalletPanel() {
   const [navUnread, setNavUnread] = useState(0);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);      // { text, kind }
+  const [messengerLinkChallenge, setMessengerLinkChallenge] = useState(null);
+  const [messengerLinkError, setMessengerLinkError] = useState('');
+  const [messengerLinkBusy, setMessengerLinkBusy] = useState(false);
+  const [messengerLinkDone, setMessengerLinkDone] = useState(false);
   // forms
   const [newName, setNewName] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -270,6 +275,43 @@ export default function WalletPanel() {
     setToast({ text, kind });
     window.setTimeout(() => setToast(null), 6000);
   }, []);
+
+  // The one-time capability arrives only in the URL fragment, which browsers
+  // never send to the wallet host or its logs. Keep it in memory while the
+  // person signs in/unlocks, then remove it from the address bar immediately.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    if (!params.has('token') && !params.has('message')) return;
+    try {
+      setMessengerLinkChallenge(readMessengerWalletLink(window.location.hash));
+      setMessengerLinkError('');
+    } catch (error) {
+      setMessengerLinkError(String(error?.message || 'This wallet-link request is invalid.'));
+    } finally {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+  }, []);
+
+  async function approveMessengerWalletLink() {
+    if (!active || !messengerLinkChallenge) return;
+    setMessengerLinkBusy(true);
+    setMessengerLinkError('');
+    try {
+      await confirmMessengerWalletLink({
+        challenge: messengerLinkChallenge,
+        address: active.pubkey,
+        seed32: active.seed32,
+      });
+      setMessengerLinkChallenge(null);
+      setMessengerLinkDone(true);
+      notify('This wallet is linked to the requested SatoshiCore Chat account.', 'ok');
+    } catch (error) {
+      setMessengerLinkError(String(error?.message || 'The wallet could not be linked. Start a new request from Chat.'));
+    } finally {
+      setMessengerLinkBusy(false);
+    }
+  }
 
   // Locking must destroy the seed bytes, not just drop the state reference:
   // an unreferenced Uint8Array is still readable until the GC runs. Reading the
@@ -1628,6 +1670,8 @@ export default function WalletPanel() {
         <div className="nw-phone">
           <main className="nw-content">
             <h1 className="nw-visually-hidden">NSAT Wallet</h1>
+            {messengerLinkChallenge ? <p className="nw-chat-link-hint" role="status">Sign in with Google, then unlock a wallet to approve the one-time SatoshiCore Chat link.</p> : null}
+            {messengerLinkError ? <p className="nw-chat-link-error" role="alert">{messengerLinkError}</p> : null}
             <GoogleAccount variant="gate" />
           </main>
         </div>
@@ -1679,6 +1723,26 @@ export default function WalletPanel() {
         <h1 className="nw-visually-hidden">{active ? `${active.name} — NSAT Wallet` : 'NSAT Wallet'}</h1>
 
       <main className="nw-content">
+          {messengerLinkChallenge ? (
+            <section className="nw-card nw-chat-link-request" aria-labelledby="nw-chat-link-title" aria-live="polite">
+              <h2 id="nw-chat-link-title">Link wallet to SatoshiCore Chat?</h2>
+              <p className="nw-small nw-dim">Chat account: <strong>{messengerLinkChallenge.account}</strong></p>
+              <p className="nw-small nw-dim">This request links the public wallet address only. It cannot send NSAT or reveal your recovery key.</p>
+              {active ? <p className="nw-small">Wallet: <strong>{active.name}</strong> · <code>{active.pubkey}</code></p>
+                : <p className="nw-small nw-dim">Unlock the wallet you want to link, then approve this request.</p>}
+              {messengerLinkError ? <p className="nw-chat-link-error" role="alert">{messengerLinkError}</p> : null}
+              <div className="nw-btn-row">
+                <button type="button" className="nw-send-btn" disabled={!active || messengerLinkBusy} onClick={() => void approveMessengerWalletLink()}>
+                  {messengerLinkBusy ? 'Verifying…' : 'Approve wallet link'}
+                </button>
+                <button type="button" className="nw-chip-btn" disabled={messengerLinkBusy} onClick={() => setMessengerLinkChallenge(null)}>
+                  Not now
+                </button>
+              </div>
+            </section>
+          ) : null}
+          {messengerLinkDone ? <p className="nw-chat-link-success" role="status">Wallet linked to SatoshiCore Chat. You may close this tab.</p> : null}
+          {messengerLinkError && !messengerLinkChallenge ? <p className="nw-chat-link-error" role="alert">{messengerLinkError}</p> : null}
           {!configured && (
             <p className="nw-dim nw-small" style={{ marginTop: 0 }}>
               Offline: no gateway configured for this build.
