@@ -33,7 +33,7 @@ test('no Node.js server artifacts in output', () => {
 });
 
 test('all required public pages rendered as HTML', () => {
-  for (const page of ['index.html', 'wallet/index.html', 'docs/index.html', 'status/index.html']) {
+  for (const page of ['index.html', 'wallet/index.html', 'messenger-embed/index.html', 'docs/index.html', 'status/index.html']) {
     assert.ok(existsSync(join(OUT, page)), `missing static page: ${page}`);
   }
 });

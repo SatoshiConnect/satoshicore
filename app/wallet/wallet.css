@@ -904,6 +904,16 @@ body:has(.nw-root) .site-footer {
   box-shadow: var(--shadow-card);
 }
 .nw-card + .nw-card { margin-top: 12px; }
+.nw-chat-link-request { display: grid; gap: 10px; border-color: var(--accent); }
+.nw-chat-link-request h2,
+.nw-chat-link-request p { margin: 0; }
+.nw-chat-link-request code { overflow-wrap: anywhere; }
+.nw-chat-link-hint,
+.nw-chat-link-success,
+.nw-chat-link-error { padding: 12px 14px; border-radius: 12px; line-height: 1.45; }
+.nw-chat-link-hint { color: var(--text); background: var(--accent-tint); }
+.nw-chat-link-success { color: var(--text); background: var(--accent-tint); }
+.nw-chat-link-error { color: var(--danger); background: var(--danger-tint); }
 
 /* Balance hero: the one number the app exists to show. */
 .nw-balance-card {
