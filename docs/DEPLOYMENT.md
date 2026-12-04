@@ -73,9 +73,10 @@ sets the `DEPLOY_*` secrets and asks for it. Activating a release stays manual.
    - Runs verification tests (`tests/static-export.test.mjs`) and a security
      scan (`tests/security-scan.mjs`) against `out/`.
    - Uploads `out/` as the Pages artifact.
-2. **Deploy job**: owner-gated. Automatic on `main`, or manual through
-   `workflow_dispatch` (see below). Requires Repository → Settings → Pages →
-   Source: **GitHub Actions**.
+2. **Deploy job**: manual through `workflow_dispatch` only. Pushes to `main`
+   run build and tests but never publish to Pages. The live site is served by
+   Caddy; use `publish-static.yml` to stage a Caddy release. Requires Repository
+   → Settings → Pages → Source: **GitHub Actions**.
 3. **Verify job**: runs after `deploy` against the URL Pages reports and fails
    the run when the live artifact is not the build just produced. See
    *Post-deploy verification*.
@@ -90,9 +91,8 @@ sets the `DEPLOY_*` secrets and asks for it. Activating a release stays manual.
   `custom_domain=false`): built with `NEXT_PUBLIC_BASE_PATH=/satoshicore`.
   This build must never be published to the custom domain.
 - `custom_domain_name` (dispatch input, default `satoshicore.org`) is written
-  to `out/CNAME` on every production deploy — `main` pushes included — so a
-  root deploy never silently ships the `wallet.satoshicore.org` value that
-  `CNAME.reference` holds.
+  to `out/CNAME` for an explicit Pages deployment. Pushes to `main` only build
+  and test; they do not deploy to Pages or write a production CNAME.
 - A production deploy also asserts the artifact is root-relative
   (`src="/_next/...` and no `/satoshicore/_next/`), so a preview build cannot
   be published to the custom domain by accident.
@@ -104,7 +104,8 @@ sets the `DEPLOY_*` secrets and asks for it. Activating a release stays manual.
 
 1. Actions → **Build, test and deploy static site to GitHub Pages** →
    *Run workflow* on `main` with `custom_domain=true` (default) and
-   `custom_domain_name=satoshicore.org`.
+   `custom_domain_name=satoshicore.org`. This is a manual Pages migration path;
+   it does not deploy to the live Caddy host.
 2. The build job runs `npm ci`, `next build`, the static-export tests, the
    Mainnet-identity regression check and the output security scan. Any failure
    stops the deploy.

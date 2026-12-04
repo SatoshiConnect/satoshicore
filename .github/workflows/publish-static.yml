@@ -38,6 +38,14 @@ env:
   NEXT_PUBLIC_BASE_PATH: ''
   NEXT_PUBLIC_API_GATEWAY_URL: https://gateway.satoshicore.org
   NEXT_PUBLIC_INDEXER_URL: https://gateway.satoshicore.org
+  NEXT_PUBLIC_API_SAME_ORIGIN: '1'
+  # Keep Gmail sign-in available in the Caddy-hosted build. These are public
+  # Firebase web-config values, stored as repository variables just as in the
+  # Pages build; they contain no signing keys or server credentials.
+  NEXT_PUBLIC_FIREBASE_API_KEY: ${{ vars.NEXT_PUBLIC_FIREBASE_API_KEY }}
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+  NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+  NEXT_PUBLIC_FIREBASE_APP_ID: ${{ vars.NEXT_PUBLIC_FIREBASE_APP_ID }}
   # The Mainnet identity fingerprint is set on the build step only. Keeping it
   # at job level would hand it to `npm test`, whose e2e-send guard refuses to
   # start when the fingerprint is present (it is there to stop an accidental
@@ -60,10 +68,37 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Require production Firebase web config
+        env:
+          FIREBASE_API_KEY: ${{ vars.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          FIREBASE_AUTH_DOMAIN: ${{ vars.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+          FIREBASE_PROJECT_ID: ${{ vars.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ vars.NEXT_PUBLIC_FIREBASE_APP_ID }}
+        run: |
+          set -e
+          if [ -z "$FIREBASE_API_KEY" ] || [ -z "$FIREBASE_AUTH_DOMAIN" ] || \
+             [ -z "$FIREBASE_PROJECT_ID" ] || [ -z "$FIREBASE_APP_ID" ]; then
+            echo '::error::Missing Firebase web config; refusing to package a Wallet build without Gmail sign-in.'
+            exit 1
+          fi
+
       - name: Build static export
         env:
           NEXT_PUBLIC_NSAT_NETWORK_ID: NSAT Mainnet ; October 2026 ; bc3098829fffc717
         run: npm run build
+
+      - name: Require Wallet production configuration in the artifact
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const manifest = JSON.parse(fs.readFileSync('out/build-manifest.json', 'utf8'));
+          if (!manifest.environment.apiSameOrigin) {
+            throw new Error('Caddy Wallet build must use same-origin API routes.');
+          }
+          if (!manifest.environment.firebaseConfigured) {
+            throw new Error('Caddy Wallet build must include Gmail sign-in configuration.');
+          }
+          NODE
 
       - name: Static-export verification tests
         run: npm test
