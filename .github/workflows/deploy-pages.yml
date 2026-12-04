@@ -2,13 +2,11 @@ name: Build, test and deploy static site to GitHub Pages
 
 # SatoshiCore Web Platform v24.0
 #
-# NOTE ON ACTIVATION (updated 2026-10-31):
-# The deploy job is gated on `main` pushes OR explicit workflow_dispatch runs.
+# NOTE ON ACTIVATION (updated 2026-12-05):
+# GitHub Pages is a prepared alternative host. The live site is served by
+# owner-operated Caddy, so Pages deploys require an explicit dispatch.
 # Pages Source is GitHub Actions (migrated from the legacy gh-pages branch);
-# the production custom domain is wallet.satoshicore.org (DNS verified:
-# wallet.satoshicore.org -> satoshiconnect.github.io). Build and test jobs
-# run on every push/PR regardless; feature-branch deploys require a deliberate
-# workflow_dispatch call — they are never automatic.
+# build and test jobs run on every push/PR regardless; no push deploys.
 
 on:
   push:
@@ -27,10 +25,6 @@ on:
 
 permissions:
   contents: read
-  # pages: write and id-token: write are required for deployment; they are
-  # scoped to the deploy job, which is currently disabled.
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages-${{ github.ref }}
@@ -107,7 +101,7 @@ jobs:
         run: npm run build
 
       - name: Apply custom-domain configuration
-        if: github.ref_name == 'main' || (github.event_name == 'workflow_dispatch' && inputs.custom_domain == true)
+        if: github.event_name == 'workflow_dispatch' && inputs.custom_domain == true
         env:
           # Explicit hostname, so a deploy to satoshicore.org never silently
           # ships the wallet.satoshicore.org value that CNAME.reference holds.
@@ -184,11 +178,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
-    # Owner-approved gate (2026-10-31): automatic on main; feature branches
-    # deploy ONLY via explicit workflow_dispatch. Enable Enforce HTTPS when
-    # the domain certificate is issued (see docs/DEPLOYMENT.md).
-    if: github.ref_name == 'main' || (github.event_name == 'workflow_dispatch' && inputs.custom_domain == true)
+    # Pages is not the live host. Publishing to it is an explicit owner action.
+    if: github.event_name == 'workflow_dispatch' && inputs.custom_domain == true
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -201,7 +196,7 @@ jobs:
     name: Verify the deployed site
     runs-on: ubuntu-latest
     needs: [build, deploy]
-    if: github.ref_name == 'main' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.custom_domain == true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -222,11 +217,8 @@ jobs:
       # (missing web app manifest, old landing page, wrong content type).
       # Advisory lines cover the gateway origin allowlist, which the owner
       # manages separately and which must never fail a site deploy.
-      # Verify the origin this build was configured for, not the URL GitHub
-      # Pages reports: that output is still the retired wallet.satoshicore.org
-      # hostname, which no longer resolves, so checking it failed every run
-      # regardless of the artifact. The production origin is the CNAME written
-      # above (satoshicore.org on main) or the dispatch input.
+      # Verify the explicitly selected custom domain after a manual Pages
+      # deployment. Main pushes only build and test; they do not deploy.
       - name: Verify deployed URLs
         env:
           SITE_URL: ${{ inputs.custom_domain_name != '' && format('https://{0}', inputs.custom_domain_name) || 'https://satoshicore.org' }}
