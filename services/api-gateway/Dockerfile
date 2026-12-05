@@ -2,7 +2,7 @@
 FROM node:20-alpine AS base
 RUN addgroup -S gateway && adduser -S gateway -G gateway
 WORKDIR /app
-COPY server.js package.json ./
+COPY server.js custody.js package.json ./
 USER gateway
 ENV PORT=8787
 EXPOSE 8787
