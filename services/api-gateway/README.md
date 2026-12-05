@@ -46,13 +46,18 @@ administrative endpoints are unreachable through the gateway by design.
 | `NSAT_CUSTODY_DATA_DIR` | `/var/lib/satoshicore/wallet-custody` | Persistent directory for per-account AES-256-GCM ciphertext files; directory 0700, files 0600 |
 
 Custody fails closed unless custody is enabled and the Firebase project,
-master key, bridge key, and data directory are valid. Generate the
-master key with a cryptographically secure random generator and preserve an
-offline encrypted backup before accepting users. The current implementation
-does not support online key rotation or remote deletion; do not enable it in
-production until operators have an access-controlled backup, restore, incident
-response and rotation procedure. Google sign-in authorizes recovery; it does
-not make the wallet non-custodial. See `SECURITY.md`.
+master key, bridge key, and data directory are valid. At process startup, the
+gateway creates or validates the data directory and enforces mode `0700`
+before it opens its HTTP listener; an invalid or unwritable directory disables
+custody and is logged without exposing secrets. The directory must still be a
+persistent, access-restricted host volume: the startup check cannot determine
+whether a container mount survives replacement. Generate the master key with a
+cryptographically secure random generator and preserve an offline encrypted
+backup before accepting users. The current implementation does not support
+online key rotation or remote deletion; do not enable it in production until
+operators have an access-controlled backup, restore, incident response and
+rotation procedure. Google sign-in authorizes recovery; it does not make the
+wallet non-custodial. See `SECURITY.md`.
 
 The sponsorship policy keeps its existing top-level contract: `protocolVersion`
 is the live ledger version, `requiredProtocol` is the ledger sponsorship

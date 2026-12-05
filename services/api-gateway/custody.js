@@ -284,6 +284,10 @@ function createCustodyVault({ directory, masterKey, randomBytes = crypto.randomB
   }
 
   return Object.freeze({
+    // Validate and secure the persistence path before the HTTP listener opens.
+    // This prevents a mis-mounted or unwritable volume from looking healthy
+    // until a user attempts first-time wallet provisioning.
+    async initialize() { await ensureDirectory(); },
     async get(uid) { return read(uid); },
     async create(uid) {
       const existing = await read(uid);

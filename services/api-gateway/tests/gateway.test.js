@@ -85,6 +85,7 @@ test('gateway: health, chain info proxy, signed tx relay, CORS, 404', async () =
     const health = await request(gwPort, '/health');
     assert.equal(health.status, 200);
     assert.equal(JSON.parse(health.body).service, 'satoshicore-api-gateway');
+    assert.equal(JSON.parse(health.body).custody, 'disabled');
 
     // chain info proxied from core
     const info = await request(gwPort, '/api/v1/chain/info', { origin: 'https://satoshicore.org' });

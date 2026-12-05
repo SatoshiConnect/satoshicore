@@ -111,6 +111,22 @@ test('custody refuses a symbolic-link data directory', async () => {
   }
 });
 
+test('custody initialization validates and restricts its storage directory before serving', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sc-custody-init-'));
+  const directory = path.join(root, 'private', 'wallets');
+  const masterKey = crypto.randomBytes(32);
+  try {
+    const vault = createCustodyVault({ directory, masterKey });
+    await vault.initialize();
+    const info = await fs.stat(directory);
+    assert.equal(info.isDirectory(), true);
+    assert.equal(info.mode & 0o777, 0o700);
+  } finally {
+    masterKey.fill(0);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('Firebase identity verification requires a valid Google-authenticated project token', async () => {
   resetCertificateCache();
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });

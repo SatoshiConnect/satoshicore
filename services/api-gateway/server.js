@@ -887,7 +887,8 @@ const ROUTES = {
       status: 'ok',
       service: 'satoshicore-api-gateway',
       version: process.env.GATEWAY_VERSION || '24.0.0',
-      core: CONFIG.coreHttpUrl ? 'configured' : 'unset'
+      core: CONFIG.coreHttpUrl ? 'configured' : 'unset',
+      custody: custodyController ? 'ready' : CUSTODY_CONFIG.enabled ? 'unavailable' : 'disabled'
     });
   },
 
@@ -1313,7 +1314,19 @@ function createServer() {
   });
 }
 
-if (require.main === module) {
+async function startGateway() {
+  if (custodyVault && custodyController) {
+    try {
+      await custodyVault.initialize();
+    } catch {
+      // Storage availability is part of custody readiness. Fail closed before
+      // accepting requests so an invalid/unmounted volume is caught at boot.
+      custodyVault = null;
+      custodyController = null;
+      log('error', 'wallet_custody_disabled', { reason: 'secure_storage_unavailable' });
+    }
+  }
+
   const server = createServer();
   server.listen(CONFIG.port, CONFIG.bindHost, () => {
     log('info', 'gateway_listening', {
@@ -1322,6 +1335,14 @@ if (require.main === module) {
       core: CONFIG.coreHttpUrl,
       allowed_origins: CONFIG.allowedOrigins.length || 'none'
     });
+  });
+  return server;
+}
+
+if (require.main === module) {
+  startGateway().catch(() => {
+    log('error', 'gateway_start_failed', { reason: 'startup_error' });
+    process.exitCode = 1;
   });
 }
 
