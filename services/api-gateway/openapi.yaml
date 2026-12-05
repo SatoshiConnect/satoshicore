@@ -68,6 +68,48 @@ paths:
                   serverTime: { type: string, nullable: true }
                   network: { type: string }
       security: []
+  /api/v1/sponsorship/policy:
+    get:
+      operationId: sponsorshipPolicy
+      summary: Read legacy sponsorship and direct wallet-open policy
+      description: >
+        `protocolVersion` at the top level is the Core protocol. The nested
+        `walletOpen.protocolVersion` is the live ledger protocol; consumers
+        must not conflate them. Free self-open is only available after an
+        explicit deployment opt-in and exact expected Mainnet identity match.
+      responses:
+        "200":
+          description: Current policy; unavailable values fail closed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, requiredProtocol, protocolVersion, available, walletOpen]
+                properties:
+                  enabled: { type: boolean, description: Legacy sponsorship opt-in }
+                  requiredProtocol: { type: integer, description: Minimum Core protocol for sponsorship }
+                  protocolVersion: { type: integer, nullable: true, description: Live Core protocol }
+                  baseReserve: { type: integer, nullable: true }
+                  reservePerAccount: { type: string, nullable: true, description: Legacy sponsor reserve }
+                  available: { type: boolean, description: Legacy protocol-gated sponsorship availability }
+                  walletOpen:
+                    type: object
+                    required: [enabled, protocolVersion, selfOpenProtocol, zeroReserveProtocol, reservePerAccount, sponsorshipRequired, selfOpenAvailable]
+                    properties:
+                      enabled: { type: boolean, description: Explicit free self-open deployment opt-in }
+                      protocolVersion: { type: integer, nullable: true, description: Live ledger protocol version }
+                      selfOpenProtocol: { type: integer }
+                      zeroReserveProtocol: { type: integer }
+                      reservePerAccount: { type: string, nullable: true, example: "0" }
+                      sponsorshipRequired: { type: boolean, example: false }
+                      selfOpenAvailable: { type: boolean }
+        "503":
+          description: Core node unavailable or policy response malformed
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502":
+          description: Core node unreachable
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+      security: []
   /api/v1/explorer/snapshot:
     get:
       operationId: explorerSnapshot

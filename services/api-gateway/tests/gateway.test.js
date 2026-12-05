@@ -26,7 +26,11 @@ function startMockCore() {
   const server = http.createServer((req, res) => {
     if (req.url === '/info') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ info: { ledger: { num: 42 }, network: 'SatoshiCore Testnet ; October 2026' } }));
+      res.end(JSON.stringify({ info: {
+        ledger: { num: 42, version: 16, baseFee: 10, baseReserve: 100_000_000 },
+        network: 'NSAT Mainnet ; October 2026 ; bc3098829fffc717',
+        protocol_version: 29
+      } }));
     } else if (req.url.startsWith('/account?acc=')) {
       const acc = decodeURIComponent(req.url.slice('/account?acc='.length));
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -67,6 +71,8 @@ test('gateway: health, chain info proxy, signed tx relay, CORS, 404', async () =
   process.env.NSAT_CORE_HTTP_URL = `http://127.0.0.1:${corePort}`;
   process.env.ALLOWED_ORIGINS = 'https://satoshicore.org';
   process.env.RATE_MAX_REQUESTS = '1000';
+  process.env.NSAT_EXPECTED_NETWORK = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
+  process.env.NSAT_FREE_SELF_OPEN_ENABLED = '1';
   delete require.cache[require.resolve('../server.js')];
   const { createServer: freshCreate } = require('../server.js');
 
@@ -86,6 +92,21 @@ test('gateway: health, chain info proxy, signed tx relay, CORS, 404', async () =
     const infoBody = JSON.parse(info.body);
     assert.equal(infoBody.info.ledger.num, 42);
     assert.equal(info.headers['access-control-allow-origin'], 'https://satoshicore.org');
+
+    const policy = await request(gwPort, '/api/v1/sponsorship/policy');
+    assert.equal(policy.status, 200);
+    const policyBody = JSON.parse(policy.body);
+    assert.equal(policyBody.protocolVersion, 29); // Core version, sponsorship gate
+    assert.equal(policyBody.available, false); // Protocol 30 sponsorship is distinct
+    assert.deepEqual(policyBody.walletOpen, {
+      enabled: true,
+      protocolVersion: 16, // ledger protocol used by the self-open operation
+      selfOpenProtocol: 16,
+      zeroReserveProtocol: 15,
+      reservePerAccount: '0',
+      sponsorshipRequired: false,
+      selfOpenAvailable: true
+    });
 
     // CORS rejected for unknown origin
     const badOrigin = await request(gwPort, '/api/v1/chain/info', { origin: 'https://evil.example' });
@@ -246,7 +267,7 @@ test('network status: identity comes from the running core, not env config', asy
   process.env.NSAT_CORE_HTTP_URL = `http://127.0.0.1:${mockCore.address().port}`;
   // Stale/misleading gateway env must be IGNORED — the chain's own reported
   // identity is the only source of truth.
-  process.env.NSAT_NETWORK_NAME = 'NSAT';
+  process.env.NSAT_NETWORK_NAME = 'SatoshiCore Testnet ; October 2026';
   delete require.cache[require.resolve('../server.js')];
   const { createServer: freshCreate } = require('../server.js');
   const gateway = freshCreate();
@@ -257,7 +278,7 @@ test('network status: identity comes from the running core, not env config', asy
     const body = JSON.parse(r.body);
     assert.equal(body.gateway, 'ok');
     assert.equal(body.core, 'ok');
-    assert.equal(body.network, 'SatoshiCore Testnet ; October 2026');
+    assert.equal(body.network, 'NSAT Mainnet ; October 2026 ; bc3098829fffc717');
   } finally {
     gateway.close();
     mockCore.close();
@@ -419,6 +440,51 @@ async function startGatewayAgainst(corePort, env) {
   await new Promise((r) => gateway.listen(0, '127.0.0.1', r));
   return gateway;
 }
+
+test('wallet-open policy uses ledger protocol and remains disabled without opt-in', async () => {
+  const mockCore = await startMockCore();
+  const corePort = mockCore.address().port;
+  const expectedNetwork = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
+  const disabled = await startGatewayAgainst(corePort, {
+    NSAT_EXPECTED_NETWORK: expectedNetwork,
+    NSAT_FREE_SELF_OPEN_ENABLED: '0'
+  });
+  try {
+    const policy = await request(disabled.address().port, '/api/v1/sponsorship/policy');
+    const walletOpen = JSON.parse(policy.body).walletOpen;
+    assert.equal(walletOpen.protocolVersion, 16);
+    assert.equal(walletOpen.selfOpenAvailable, false);
+  } finally {
+    disabled.close();
+  }
+
+  const wrongNetwork = await startGatewayAgainst(corePort, {
+    NSAT_EXPECTED_NETWORK: 'NSAT Mainnet ; wrong network fingerprint',
+    NSAT_FREE_SELF_OPEN_ENABLED: '1'
+  });
+  try {
+    const policy = await request(wrongNetwork.address().port, '/api/v1/sponsorship/policy');
+    const walletOpen = JSON.parse(policy.body).walletOpen;
+    assert.equal(walletOpen.reservePerAccount, null);
+    assert.equal(walletOpen.selfOpenAvailable, false);
+  } finally {
+    wrongNetwork.close();
+  }
+
+  const enabled = await startGatewayAgainst(corePort, {
+    NSAT_EXPECTED_NETWORK: expectedNetwork,
+    NSAT_FREE_SELF_OPEN_ENABLED: '1'
+  });
+  try {
+    const policy = await request(enabled.address().port, '/api/v1/sponsorship/policy');
+    const body = JSON.parse(policy.body);
+    assert.equal(body.available, false);
+    assert.equal(body.walletOpen.selfOpenAvailable, true);
+  } finally {
+    enabled.close();
+    mockCore.close();
+  }
+});
 
 test('explorer snapshot retries a read that stalled inside a ledger close', async () => {
   const mockCore = await startStallingCore({ stallPath: '/metrics', stallMs: 900, stallOnce: true });

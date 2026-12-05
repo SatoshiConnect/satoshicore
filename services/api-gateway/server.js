@@ -20,6 +20,10 @@ const net = require('node:net');
 const { URL } = require('node:url');
 const { createCustodyVault, createCustodyController, masterKeyFromEnv, bridgeKeyFromEnv, verifyChatBridgeToken } = require('./custody');
 
+const NSAT_MAINNET_ID = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
+const NSAT_FREE_SELF_OPEN_PROTOCOL = 16;
+const NSAT_ZERO_RESERVE_PROTOCOL = 15;
+
 const CONFIG = {
   port: Number(process.env.PORT) || 8787,
   // Bind address. Empty = all interfaces (required only for the
@@ -79,6 +83,13 @@ const CONFIG = {
     enabled: process.env.NSAT_SPONSORSHIP_ENABLED === '1',
     requiredProtocol: 30,
     reserveUnits: 2
+  },
+  // Direct owner-signed, zero-balance account opening. Keep independent from
+  // sponsored account creation: this policy is only exposed as available when
+  // an operator opts in, the exact Mainnet identity is configured, and the
+  // live ledger protocol supports both zero reserve and the self-open envelope.
+  walletOpen: {
+    freeSelfOpenEnabled: process.env.NSAT_FREE_SELF_OPEN_ENABLED === '1'
   },
 
   // Read-only confirmation indexer. The upstream is fixed by configuration so a
@@ -997,9 +1008,25 @@ const ROUTES = {
         return sendJson(res, 503, { error: 'core info malformed' }, req);
       }
       const protocolVersion = Number(info && info.protocol_version);
+      const ledgerProtocolVersion = Number(info && info.ledger && info.ledger.version);
       const baseReserve = Number(info && info.ledger && info.ledger.baseReserve);
       const hasProtocol = Number.isSafeInteger(protocolVersion) && protocolVersion > 0;
+      const hasLedgerProtocol = Number.isSafeInteger(ledgerProtocolVersion) && ledgerProtocolVersion > 0;
       const hasReserve = Number.isSafeInteger(baseReserve) && baseReserve > 0;
+      const exactMainnet = info.network === NSAT_MAINNET_ID && CONFIG.expectedNetwork === NSAT_MAINNET_ID;
+      const zeroReserveAvailable = exactMainnet && hasLedgerProtocol && ledgerProtocolVersion >= NSAT_ZERO_RESERVE_PROTOCOL;
+      const walletOpen = {
+        enabled: CONFIG.walletOpen.freeSelfOpenEnabled,
+        protocolVersion: hasLedgerProtocol ? ledgerProtocolVersion : null,
+        selfOpenProtocol: NSAT_FREE_SELF_OPEN_PROTOCOL,
+        zeroReserveProtocol: NSAT_ZERO_RESERVE_PROTOCOL,
+        reservePerAccount: zeroReserveAvailable ? '0' : null,
+        sponsorshipRequired: false,
+        selfOpenAvailable: Boolean(
+          CONFIG.walletOpen.freeSelfOpenEnabled && zeroReserveAvailable &&
+          ledgerProtocolVersion >= NSAT_FREE_SELF_OPEN_PROTOCOL
+        )
+      };
       sendJson(res, 200, {
         enabled: CONFIG.sponsorship.enabled,
         requiredProtocol: CONFIG.sponsorship.requiredProtocol,
@@ -1014,7 +1041,11 @@ const ROUTES = {
         available: Boolean(
           CONFIG.sponsorship.enabled && hasProtocol &&
           protocolVersion >= CONFIG.sponsorship.requiredProtocol
-        )
+        ),
+        // Keep the legacy sponsorship policy separate from direct, free
+        // wallet opening. `protocolVersion` above is the Core version; the
+        // wallet-open object deliberately reports the live ledger protocol.
+        walletOpen
       }, req);
     } catch (err) {
       log('error', 'sponsorship_policy_failed', { error: err.message });

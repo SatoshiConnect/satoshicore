@@ -36,6 +36,8 @@ administrative endpoints are unreachable through the gateway by design.
 | `CORE_TIMEOUT_MS` | `10000` | Upstream timeout |
 | `CORE_BUSY_RETRIES` / `CORE_BUSY_DELAY_MS` | `4` / `150` | Bounded backoff for core `{status:"busy"}` ledger-close windows (busy is retried, never answered as a success/zero balance) |
 | `NSAT_NETWORK_NAME` | `NSAT` | Network name reported by `/api/v1/network/status` |
+| `NSAT_EXPECTED_NETWORK` | *(empty)* | Exact expected network identity required before free wallet self-open can be offered. Set to `NSAT Mainnet ; October 2026 ; bc3098829fffc717` only after verifying the node's network identity. |
+| `NSAT_FREE_SELF_OPEN_ENABLED` | `0` | Explicit opt-in for user-signed, zero-fee/zero-balance wallet self-open. Keep disabled until Mainnet identity and live ledger protocol (16+) are verified. Separate from sponsorship (`enabled`/Core protocol 30). |
 | `EXPLORER_DEADLINE_MS` / `EXPLORER_ATTEMPT_MS` / `EXPLORER_RETRY_DELAY_MS` | `8500` / `2500` / `120` | Explorer snapshot reads: the core serves `/info`, `/peers`, `/quorum`, `/metrics` from the loop that applies ledgers, so a read caught in a multi-second close stalls. Each read is retried until one overall deadline instead of failing on a single timeout; the deadline stays under the dashboard's 10 s request timeout |
 | `GATEWAY_VERSION` | `24.0.0` | Reported by `/health` |
 | `NSAT_CUSTODY_ENABLED` | `0` | Must be explicitly set to `1` to enable Google-linked web wallet custody |
@@ -52,6 +54,13 @@ does not support online key rotation or remote deletion; do not enable it in
 production until operators have an access-controlled backup, restore, incident
 response and rotation procedure. Google sign-in authorizes recovery; it does
 not make the wallet non-custodial. See `SECURITY.md`.
+
+Free wallet self-open is separately fail-closed. The policy response reports
+the Core protocol in its legacy top-level `protocolVersion` field and the
+ledger protocol inside `walletOpen.protocolVersion`; consumers must not treat
+these values as interchangeable. `walletOpen.selfOpenAvailable` remains false
+unless the operator opts in, the exact configured Mainnet identity matches the
+live node, and the ledger protocol supports zero-reserve self-open.
 
 ## API contract
 
