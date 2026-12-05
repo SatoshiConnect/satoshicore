@@ -4,9 +4,10 @@
 // (default http://127.0.0.1:11626).
 //
 // Security invariants (SECURITY.md):
-//  - The gateway NEVER holds or handles private keys or seeds. Transaction
-//    signing is client-side; the gateway only relays already-signed
-//    envelopes to the core node.
+//  - Chain payments are signed client-side; the gateway only relays
+//    already-signed envelopes to the core node. The separately gated Google
+//    web-wallet custody route encrypts account seeds at rest and requires its
+//    dedicated master key; native and extension wallet keys stay device-only.
 //  - Read-only proxy of the core's public /info endpoint, plus signed-tx
 //    submission. No administrative core endpoints (bans, upgrades, forced
 //    ledger ops) are proxied — allowlist only.
@@ -17,6 +18,7 @@
 const http = require('node:http');
 const net = require('node:net');
 const { URL } = require('node:url');
+const { createCustodyVault, createCustodyController, masterKeyFromEnv, bridgeKeyFromEnv, verifyChatBridgeToken } = require('./custody');
 
 const CONFIG = {
   port: Number(process.env.PORT) || 8787,
@@ -93,11 +95,37 @@ const CONFIG = {
   expectedNetwork: (process.env.NSAT_EXPECTED_NETWORK || '').trim()
 };
 
+const CUSTODY_CONFIG = {
+  projectId: String(process.env.NSAT_FIREBASE_PROJECT_ID || '').trim(),
+  directory: process.env.NSAT_CUSTODY_DATA_DIR || '/var/lib/satoshicore/wallet-custody',
+  bridgeSecret: process.env.NSAT_CUSTODY_BRIDGE_SECRET || '',
+  enabled: process.env.NSAT_CUSTODY_ENABLED === '1'
+};
+const custodyRateBuckets = new Map();
+let custodyVault = null;
+let custodyController = null;
+
 // --- logging (structured, secret-free) -------------------------------------
 function log(level, event, fields = {}) {
   process.stdout.write(
     JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields }) + '\n'
   );
+}
+
+try {
+  if (CUSTODY_CONFIG.enabled && CUSTODY_CONFIG.projectId) {
+    const bridgeSecret = bridgeKeyFromEnv({ NSAT_CUSTODY_BRIDGE_SECRET: CUSTODY_CONFIG.bridgeSecret });
+    custodyVault = createCustodyVault({ directory: CUSTODY_CONFIG.directory, masterKey: masterKeyFromEnv() });
+    custodyController = createCustodyController({
+      vault: custodyVault,
+      projectId: CUSTODY_CONFIG.projectId,
+      verifyBridge: (token, options) => verifyChatBridgeToken(token, { ...options, secret: bridgeSecret })
+    });
+  }
+} catch {
+  // Never start a partially configured custodian. The API stays disabled and
+  // reports a generic unavailable response; secret/config details are not logged.
+  log('error', 'wallet_custody_disabled', { reason: 'required_configuration_missing_or_invalid' });
 }
 
 // --- client address ---------------------------------------------------------
@@ -219,7 +247,7 @@ function corsHeaders(req) {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-NSAT-Address, X-NSAT-Device, X-NSAT-Chat-Pub, X-NSAT-Chat-Delegation, X-NSAT-Ts, X-NSAT-Nonce, X-NSAT-Signature',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-NSAT-Address, X-NSAT-Device, X-NSAT-Chat-Pub, X-NSAT-Chat-Delegation, X-NSAT-Ts, X-NSAT-Nonce, X-NSAT-Signature',
       'Access-Control-Max-Age': '600'
     };
   }
@@ -1208,7 +1236,21 @@ function createServer() {
       return handleIndexerRoute(req, res, pathname);
     }
 
-    const route = ROUTES[`${req.method} ${pathname}`];
+    const isCustodyRoute = pathname === '/api/v1/custody/wallet';
+    if (isCustodyRoute && !['GET', 'POST'].includes(req.method)) {
+      return sendJson(res, 405, { error: 'method not allowed' }, req, { Allow: 'GET, POST, OPTIONS' });
+    }
+    const route = isCustodyRoute
+      ? async (request, response, body) => {
+        if (!custodyController) return sendJson(response, 503, { error: 'Wallet recovery is not configured on this server.' }, request);
+        const result = await custodyController({
+          method: request.method,
+          authorization: request.headers.authorization,
+          body
+        });
+        sendJson(response, result.status, result.body, request);
+      }
+      : ROUTES[`${req.method} ${pathname}`];
     if (!route) {
       return sendJson(res, 404, { error: 'not found' });
     }
