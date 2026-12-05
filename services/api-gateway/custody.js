@@ -224,7 +224,17 @@ function createCustodyVault({ directory, masterKey, randomBytes = crypto.randomB
 
   async function ensureDirectory() {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const info = await fs.lstat(dir);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('custody_unavailable');
     await fs.chmod(dir, 0o700);
+    await syncDirectory(dir);
+    await syncDirectory(path.dirname(dir));
+  }
+
+  async function syncDirectory(directory) {
+    const handle = await fs.open(directory, 'r');
+    try { await handle.sync(); }
+    finally { await handle.close(); }
   }
 
   async function remove(uid) {
@@ -252,9 +262,16 @@ function createCustodyVault({ directory, masterKey, randomBytes = crypto.randomB
     const temporary = path.join(dir, `.${path.basename(destination)}.${crypto.randomUUID()}.tmp`);
     const record = encrypt(uid, address, seed);
     try {
-      await fs.writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+      const handle = await fs.open(temporary, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify(record));
+        await handle.sync();
+      } finally { await handle.close(); }
       await fs.link(temporary, destination);
       await fs.chmod(destination, 0o600);
+      // Do not return the signing key until both encrypted file contents and
+      // the directory entry are durable across a host or power failure.
+      await syncDirectory(dir);
       const storedSeed = Buffer.from(seed);
       return { address, seed: storedSeed, created: true };
     } catch (error) {

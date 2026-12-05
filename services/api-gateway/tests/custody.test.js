@@ -33,6 +33,8 @@ test('custody creates one encrypted account key per Google uid and recovers it',
     assert.deepEqual(recovered.seed, first.seed);
     const files = await fs.readdir(directory);
     assert.equal(files.length, 2);
+    assert.equal((await fs.stat(directory)).mode & 0o777, 0o700);
+    assert.equal(files.some((name) => name.endsWith('.tmp')), false);
     const stored = await fs.readFile(path.join(directory, files[0]), 'utf8');
     assert.equal(stored.includes(first.seed.toString('hex')), false);
     assert.equal(stored.includes(vault.encodeSeed(first.seed)), false);
@@ -90,6 +92,23 @@ test('custody refuses altered ciphertext and invalid master keys', async () => {
     assert.equal(masterKey.length, 32);
     created.seed.fill(0);
   });
+});
+
+test('custody refuses a symbolic-link data directory', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sc-custody-link-'));
+  const target = path.join(root, 'target');
+  const linked = path.join(root, 'linked');
+  await fs.mkdir(target, { mode: 0o700 });
+  await fs.symlink(target, linked, 'dir');
+  const masterKey = crypto.randomBytes(32);
+  try {
+    const vault = createCustodyVault({ directory: linked, masterKey });
+    await assert.rejects(vault.create('google-uid'), /custody_unavailable/);
+    assert.deepEqual(await fs.readdir(target), []);
+  } finally {
+    masterKey.fill(0);
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 test('Firebase identity verification requires a valid Google-authenticated project token', async () => {
