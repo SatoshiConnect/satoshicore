@@ -1,0 +1,147 @@
+.charts-page { display: grid; gap: 16px; }
+.charts-page .page-head { margin-bottom: 2px; }
+.charts-workspace,
+.charts-levels,
+.charts-data-help,
+.charts-table-details { margin: 0; }
+.charts-workspace { padding: clamp(12px, 2vw, 20px); }
+.charts-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.charts-toolbar-secondary {
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.charts-control { display: grid; gap: 6px; min-width: 130px; flex: 1 1 130px; }
+.charts-control > span { color: var(--muted); font-size: 0.78rem; font-weight: 600; }
+.charts-control select,
+.charts-control input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.charts-control select:focus-visible,
+.charts-control input:focus-visible,
+.charts-page button:focus-visible,
+.charts-page summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.charts-import { min-height: 42px; }
+.charts-file-input { display: none; }
+.charts-indicators,
+.charts-source-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.charts-indicators label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--fg);
+  font-size: 0.88rem;
+}
+.charts-indicators input { accent-color: var(--accent); width: 16px; height: 16px; }
+.button-ghost {
+  min-height: 38px;
+  padding: 7px 11px;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--fg);
+  box-shadow: none;
+  font-size: 0.85rem;
+}
+.button-ghost:hover { border-color: var(--accent); background: var(--fill); color: var(--fg); }
+.charts-message {
+  padding: 10px 12px;
+  border-radius: 9px;
+  margin: 12px 0 0;
+  font-size: 0.9rem;
+}
+.charts-message.is-error { color: var(--danger); background: var(--danger-tint); }
+.charts-message.is-success { color: var(--ok); background: var(--ok-tint); }
+.charts-market-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 2px 12px;
+}
+.charts-market-summary > div { display: grid; gap: 3px; }
+.charts-market-summary strong { color: var(--fg); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.charts-market-summary span { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.charts-last-price { text-align: right; }
+.charts-last-price strong { font-size: 1.25rem; }
+.charts-last-price .is-up { color: var(--ok); }
+.charts-last-price .is-down { color: var(--danger); }
+.charts-plot-shell { position: relative; min-height: 440px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.charts-plot { width: 100%; height: 440px; touch-action: pan-y; }
+.charts-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  text-align: center;
+}
+.charts-empty strong { color: var(--fg); }
+.charts-empty span { max-width: 48ch; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+.charts-source-note { color: var(--muted); font-size: 0.82rem; line-height: 1.5; margin: 10px 0 0; }
+.charts-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.charts-section-heading h2,
+.charts-data-help h2 { color: var(--fg); margin: 0 0 5px; font-size: 1.12rem; }
+.charts-section-heading p,
+.charts-data-help p { color: var(--muted); margin: 0; font-size: 0.88rem; line-height: 1.55; }
+.charts-level-form { display: grid; grid-template-columns: minmax(140px, .8fr) minmax(180px, 1.4fr) auto; gap: 10px; align-items: end; margin-top: 14px; }
+.charts-level-form .button { min-height: 42px; white-space: nowrap; }
+.charts-level-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 7px; }
+.charts-level-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
+.charts-level-list strong { color: var(--fg); font-variant-numeric: tabular-nums; }
+.charts-empty-levels { color: var(--muted); margin: 14px 0 0; font-size: .88rem; }
+.charts-data-help { display: grid; gap: 9px; }
+.charts-data-help code { width: fit-content; color: var(--fg); }
+.charts-attribution { margin: 0; color: var(--muted); text-align: center; font-size: .78rem; }
+.charts-table-details summary { cursor: pointer; color: var(--fg); font-weight: 600; }
+.charts-table-scroll { overflow-x: auto; margin-top: 12px; }
+.charts-table-scroll table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.charts-table-scroll th,
+.charts-table-scroll td { padding: 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.charts-table-scroll th:first-child,
+.charts-table-scroll td:first-child { text-align: left; }
+.charts-table-scroll th { color: var(--muted); font-weight: 600; }
+
+@media (max-width: 640px) {
+  .charts-toolbar { align-items: stretch; }
+  .charts-toolbar > .charts-control { flex: 1 1 calc(50% - 8px); }
+  .charts-import { flex: 1 1 100%; min-height: 44px; }
+  .charts-toolbar-secondary { align-items: start; flex-direction: column; }
+  .charts-source-actions { width: 100%; }
+  .charts-source-actions .button { flex: 1; }
+  .charts-plot-shell, .charts-plot { min-height: 340px; height: 340px; }
+  .charts-level-form { grid-template-columns: 1fr 1fr; }
+  .charts-level-form .button { grid-column: 1 / -1; min-height: 44px; }
+}
+
+@media (max-width: 380px) {
+  .charts-market-summary { align-items: start; }
+  .charts-market-summary > div:first-child { max-width: 58%; }
+  .charts-market-summary span { font-size: .72rem; }
+  .charts-level-form { grid-template-columns: 1fr; }
+  .charts-level-form .button { grid-column: auto; }
+}

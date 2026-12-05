@@ -2324,8 +2324,8 @@ export default function ChatPanel({
           </p>
           <p className="nw-small nw-dim" style={{ margin: 0 }}>
             Messages stay on the relay for up to 7 days so your other devices can fetch them.
-            Opening a chat clears this device's copies; other devices keep theirs until they open it.
-            With chat history on, saving a copy clears this device's copy sooner.
+            Opening a chat clears this device&apos;s copies; other devices keep theirs until they open it.
+            With chat history on, saving a copy clears this device&apos;s copy sooner.
           </p>
         </div>
         </>

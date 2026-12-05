@@ -1,0 +1,5 @@
+.next/
+out/
+node_modules/
+extension/dist/
+extension/dist-firefox/

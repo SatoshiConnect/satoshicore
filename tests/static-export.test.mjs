@@ -33,9 +33,18 @@ test('no Node.js server artifacts in output', () => {
 });
 
 test('all required public pages rendered as HTML', () => {
-  for (const page of ['index.html', 'wallet/index.html', 'messenger-embed/index.html', 'docs/index.html', 'status/index.html']) {
+  for (const page of ['index.html', 'wallet/index.html', 'messenger-embed/index.html', 'docs/index.html', 'status/index.html', 'charts/index.html']) {
     assert.ok(existsSync(join(OUT, page)), `missing static page: ${page}`);
   }
+});
+
+test('Charts is linked in navigation and clearly uses local CSV data without a live feed', () => {
+  const html = readFileSync(join(OUT, 'charts/index.html'), 'utf8');
+  assert.match(readFileSync(join(OUT, 'index.html'), 'utf8'), /href="\/charts\/"[^>]*>Charts<\/a>/);
+  assert.match(html, /Import CSV/);
+  assert.match(html, /No market feed is connected/);
+  assert.match(html, /Saved chart data is stored locally in this browser and is not uploaded/);
+  assert.match(html, /TradingView Lightweight Charts/);
 });
 
 test('HTML references assets with consistent base path', () => {

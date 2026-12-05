@@ -35,6 +35,14 @@ below. Each entry names the exact source and what was changed.
   `@colyseus/sdk@0.18.10` (browser world client).
 - Used as published packages; no upstream source is vendored.
 
+## TradingView Lightweight Charts™ — Apache-2.0
+
+- Package: `lightweight-charts@5.2.1`.
+- Used by `components/ChartsPanel.js` to render user-imported OHLC data.
+- The chart shows TradingView attribution as required by the library's licence;
+  this is a third-party chart engine, not a SatoshiCore-owned implementation.
+- Licence text: `node_modules/lightweight-charts/LICENSE` in the installed package.
+
 ## Not used
 
 - `TelegramOrg/Telegram-web-z` and `-k` — GPL-3.0; linking them into this bundle
