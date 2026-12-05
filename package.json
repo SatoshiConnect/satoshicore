@@ -29,7 +29,7 @@
     "test:extension": "npm run build:extension && npm run build:extension:firefox && node --test tests/extension.test.mjs && node scripts/extension-release.mjs",
     "release:extension": "node scripts/extension-release.mjs --write",
     "build:extension": "node scripts/build-extension.mjs",
-    "lint": "next lint",
+    "lint": "eslint .",
     "build:extension:firefox": "NSAT_EXT_TARGET=firefox node scripts/build-extension.mjs",
     "test:chat-archive": "node --test tests/chat-archive.test.mjs",
     "test:chat-archive-ack": "node --test tests/chat-relay-archive.test.mjs",
@@ -56,7 +56,7 @@
     "@colyseus/sdk": "0.18.10",
     "emoji-picker-react": "4.14.1",
     "firebase": "12.14.0",
-    "next": "14.2.15",
+    "next": "15.5.29",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
@@ -66,7 +66,12 @@
   "devDependencies": {
     "esbuild": "^0.24.0",
     "eslint": "8.57.1",
-    "eslint-config-next": "14.2.15",
+    "eslint-config-next": "15.5.29",
     "firebase-tools": "^15.36.0"
+  },
+  "overrides": {
+    "postcss": "8.5.34",
+    "@grpc/grpc-js": "1.14.7",
+    "websocket-driver": "0.8.3"
   }
 }
