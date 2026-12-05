@@ -66,6 +66,7 @@ jobs:
             --env NSAT_CUSTODY_MASTER_KEY="$master_key" \
             --env NSAT_CUSTODY_BRIDGE_SECRET="$bridge_secret" \
             --env NSAT_CUSTODY_DATA_DIR=/tmp/wallet-custody \
+            --env NSAT_CUSTODY_REPLAY_DIR=/tmp/wallet-custody-replay \
             --env NSAT_CHAT_RELAY=1 \
             --env NSAT_CHAT_DB=/tmp/chat-relay.sqlite \
             "$image" >/dev/null
