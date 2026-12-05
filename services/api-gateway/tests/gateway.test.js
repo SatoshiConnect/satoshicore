@@ -22,13 +22,13 @@ test('validateEnvelope rejects non-base64, oversized, and non-string', () => {
 });
 
 // --- integration: mock core + gateway ---------------------------------------
-function startMockCore() {
+function startMockCore({ network = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717' } = {}) {
   const server = http.createServer((req, res) => {
     if (req.url === '/info') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ info: {
         ledger: { num: 42, version: 16, baseFee: 10, baseReserve: 100_000_000 },
-        network: 'NSAT Mainnet ; October 2026 ; bc3098829fffc717',
+        network,
         protocol_version: 29
       } }));
     } else if (req.url.startsWith('/account?acc=')) {
@@ -72,7 +72,7 @@ test('gateway: health, chain info proxy, signed tx relay, CORS, 404', async () =
   process.env.ALLOWED_ORIGINS = 'https://satoshicore.org';
   process.env.RATE_MAX_REQUESTS = '1000';
   process.env.NSAT_EXPECTED_NETWORK = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
-  process.env.NSAT_FREE_SELF_OPEN_ENABLED = '1';
+  process.env.NSAT_SPONSORSHIP_ENABLED = '1';
   delete require.cache[require.resolve('../server.js')];
   const { createServer: freshCreate } = require('../server.js');
 
@@ -96,10 +96,12 @@ test('gateway: health, chain info proxy, signed tx relay, CORS, 404', async () =
     const policy = await request(gwPort, '/api/v1/sponsorship/policy');
     assert.equal(policy.status, 200);
     const policyBody = JSON.parse(policy.body);
-    assert.equal(policyBody.protocolVersion, 29); // Core version, sponsorship gate
-    assert.equal(policyBody.available, false); // Protocol 30 sponsorship is distinct
+    assert.equal(policyBody.protocolVersion, 16); // Preserve existing ledger-protocol contract
+    assert.equal(policyBody.requiredProtocol, 14);
+    assert.equal(policyBody.available, true); // Existing protocol-14 sponsorship remains available
+    assert.equal(policyBody.reservePerAccount, '0');
+    assert.equal(policyBody.sponsorshipRequired, false);
     assert.deepEqual(policyBody.walletOpen, {
-      enabled: true,
       protocolVersion: 16, // ledger protocol used by the self-open operation
       selfOpenProtocol: 16,
       zeroReserveProtocol: 15,
@@ -441,47 +443,53 @@ async function startGatewayAgainst(corePort, env) {
   return gateway;
 }
 
-test('wallet-open policy uses ledger protocol and remains disabled without opt-in', async () => {
+test('wallet-open policy is additive and preserves legacy sponsorship semantics', async () => {
   const mockCore = await startMockCore();
   const corePort = mockCore.address().port;
   const expectedNetwork = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
-  const disabled = await startGatewayAgainst(corePort, {
-    NSAT_EXPECTED_NETWORK: expectedNetwork,
-    NSAT_FREE_SELF_OPEN_ENABLED: '0'
-  });
-  try {
-    const policy = await request(disabled.address().port, '/api/v1/sponsorship/policy');
-    const walletOpen = JSON.parse(policy.body).walletOpen;
-    assert.equal(walletOpen.protocolVersion, 16);
-    assert.equal(walletOpen.selfOpenAvailable, false);
-  } finally {
-    disabled.close();
-  }
-
-  const wrongNetwork = await startGatewayAgainst(corePort, {
-    NSAT_EXPECTED_NETWORK: 'NSAT Mainnet ; wrong network fingerprint',
-    NSAT_FREE_SELF_OPEN_ENABLED: '1'
-  });
-  try {
-    const policy = await request(wrongNetwork.address().port, '/api/v1/sponsorship/policy');
-    const walletOpen = JSON.parse(policy.body).walletOpen;
-    assert.equal(walletOpen.reservePerAccount, null);
-    assert.equal(walletOpen.selfOpenAvailable, false);
-  } finally {
-    wrongNetwork.close();
-  }
-
   const enabled = await startGatewayAgainst(corePort, {
     NSAT_EXPECTED_NETWORK: expectedNetwork,
-    NSAT_FREE_SELF_OPEN_ENABLED: '1'
+    NSAT_SPONSORSHIP_ENABLED: '1'
   });
   try {
     const policy = await request(enabled.address().port, '/api/v1/sponsorship/policy');
     const body = JSON.parse(policy.body);
-    assert.equal(body.available, false);
+    assert.equal(body.enabled, true);
+    assert.equal(body.requiredProtocol, 14);
+    assert.equal(body.protocolVersion, 16);
+    assert.equal(body.available, true);
+    assert.equal(body.reservePerAccount, '0');
     assert.equal(body.walletOpen.selfOpenAvailable, true);
   } finally {
     enabled.close();
+  }
+
+  const sponsorshipDisabled = await startGatewayAgainst(corePort, {
+    NSAT_EXPECTED_NETWORK: expectedNetwork,
+    NSAT_SPONSORSHIP_ENABLED: '0'
+  });
+  try {
+    const policy = await request(sponsorshipDisabled.address().port, '/api/v1/sponsorship/policy');
+    const body = JSON.parse(policy.body);
+    assert.equal(body.available, false);
+    assert.equal(body.walletOpen.selfOpenAvailable, true);
+  } finally {
+    sponsorshipDisabled.close();
+  }
+
+  const wrongNetworkCore = await startMockCore({ network: 'SatoshiCore Testnet ; October 2026' });
+  const wrongNetwork = await startGatewayAgainst(wrongNetworkCore.address().port, {
+    NSAT_EXPECTED_NETWORK: expectedNetwork,
+    NSAT_SPONSORSHIP_ENABLED: '1'
+  });
+  try {
+    const wrong = await request(wrongNetwork.address().port, '/api/v1/sponsorship/policy');
+    const wrongBody = JSON.parse(wrong.body);
+    assert.equal(wrongBody.walletOpen.reservePerAccount, null);
+    assert.equal(wrongBody.walletOpen.selfOpenAvailable, false);
+  } finally {
+    wrongNetwork.close();
+    wrongNetworkCore.close();
     mockCore.close();
   }
 });

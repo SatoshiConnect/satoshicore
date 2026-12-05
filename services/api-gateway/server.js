@@ -74,22 +74,19 @@ const CONFIG = {
   // exponential backoff, then propagate an explicit 503.
   busyRetries: Number(process.env.CORE_BUSY_RETRIES) || 4,
   busyBaseDelayMs: Number(process.env.CORE_BUSY_DELAY_MS) || 150,
-  // Account accessibility (Core protocol 30 reserve sponsorship). The
+  // Account accessibility (ledger protocol 14 sponsorship and later
+  // zero-reserve/self-open features). The
   // gateway holds NO keys: it publishes the policy the wallet gates on and
   // relays already-signed envelopes like any other transaction. Sponsorship
   // itself is executed by an operator-held sponsor account
   // (services/sponsor/sponsor-open.js).
   sponsorship: {
     enabled: process.env.NSAT_SPONSORSHIP_ENABLED === '1',
-    requiredProtocol: 30,
-    reserveUnits: 2
-  },
-  // Direct owner-signed, zero-balance account opening. Keep independent from
-  // sponsored account creation: this policy is only exposed as available when
-  // an operator opts in, the exact Mainnet identity is configured, and the
-  // live ledger protocol supports both zero reserve and the self-open envelope.
-  walletOpen: {
-    freeSelfOpenEnabled: process.env.NSAT_FREE_SELF_OPEN_ENABLED === '1'
+    // Preserve the live policy contract: these thresholds refer to the
+    // protocol of the active ledger, not the newest protocol the Core binary
+    // can support.
+    requiredProtocol: 14,
+    reserveUnits: 3
   },
 
   // Read-only confirmation indexer. The upstream is fixed by configuration so a
@@ -1007,44 +1004,46 @@ const ROUTES = {
       } catch {
         return sendJson(res, 503, { error: 'core info malformed' }, req);
       }
-      const protocolVersion = Number(info && info.protocol_version);
       const ledgerProtocolVersion = Number(info && info.ledger && info.ledger.version);
       const baseReserve = Number(info && info.ledger && info.ledger.baseReserve);
-      const hasProtocol = Number.isSafeInteger(protocolVersion) && protocolVersion > 0;
       const hasLedgerProtocol = Number.isSafeInteger(ledgerProtocolVersion) && ledgerProtocolVersion > 0;
       const hasReserve = Number.isSafeInteger(baseReserve) && baseReserve > 0;
-      const exactMainnet = info.network === NSAT_MAINNET_ID && CONFIG.expectedNetwork === NSAT_MAINNET_ID;
+      const exactMainnet = info.network === NSAT_MAINNET_ID;
       const zeroReserveAvailable = exactMainnet && hasLedgerProtocol && ledgerProtocolVersion >= NSAT_ZERO_RESERVE_PROTOCOL;
+      const selfOpenAvailable = exactMainnet && hasLedgerProtocol && ledgerProtocolVersion >= NSAT_FREE_SELF_OPEN_PROTOCOL;
       const walletOpen = {
-        enabled: CONFIG.walletOpen.freeSelfOpenEnabled,
         protocolVersion: hasLedgerProtocol ? ledgerProtocolVersion : null,
         selfOpenProtocol: NSAT_FREE_SELF_OPEN_PROTOCOL,
         zeroReserveProtocol: NSAT_ZERO_RESERVE_PROTOCOL,
         reservePerAccount: zeroReserveAvailable ? '0' : null,
-        sponsorshipRequired: false,
-        selfOpenAvailable: Boolean(
-          CONFIG.walletOpen.freeSelfOpenEnabled && zeroReserveAvailable &&
-          ledgerProtocolVersion >= NSAT_FREE_SELF_OPEN_PROTOCOL
-        )
+        sponsorshipRequired: !zeroReserveAvailable,
+        selfOpenAvailable: Boolean(selfOpenAvailable)
       };
       sendJson(res, 200, {
         enabled: CONFIG.sponsorship.enabled,
         requiredProtocol: CONFIG.sponsorship.requiredProtocol,
-        protocolVersion: hasProtocol ? protocolVersion : null,
+        zeroReserveProtocol: NSAT_ZERO_RESERVE_PROTOCOL,
+        selfOpenProtocol: NSAT_FREE_SELF_OPEN_PROTOCOL,
+        selfOpenAvailable: Boolean(selfOpenAvailable),
+        protocolVersion: hasLedgerProtocol ? ledgerProtocolVersion : null,
         baseReserve: hasReserve ? baseReserve : null,
         // Exact integer as a decimal string: reserves are treasury-scale.
         reservePerAccount: hasReserve
-          ? String(BigInt(baseReserve) * BigInt(CONFIG.sponsorship.reserveUnits))
+          ? zeroReserveAvailable
+            ? '0'
+            : String(BigInt(baseReserve) * BigInt(CONFIG.sponsorship.reserveUnits))
           : null,
+        sponsorshipRequired: !zeroReserveAvailable,
         // The flow is only offerable when the deployment opted in AND the
-        // ledger itself has reached the protocol that supports it.
+        // live ledger itself has reached the required ledger protocol. Keep
+        // this legacy boolean independent of the direct, free self-open path.
         available: Boolean(
-          CONFIG.sponsorship.enabled && hasProtocol &&
-          protocolVersion >= CONFIG.sponsorship.requiredProtocol
+          CONFIG.sponsorship.enabled && hasLedgerProtocol &&
+          ledgerProtocolVersion >= CONFIG.sponsorship.requiredProtocol
         ),
-        // Keep the legacy sponsorship policy separate from direct, free
-        // wallet opening. `protocolVersion` above is the Core version; the
-        // wallet-open object deliberately reports the live ledger protocol.
+        // Additive, explicit shape for clients provisioning their own wallet.
+        // The top-level legacy fields above deliberately retain their existing
+        // ledger-protocol semantics and values.
         walletOpen
       }, req);
     } catch (err) {

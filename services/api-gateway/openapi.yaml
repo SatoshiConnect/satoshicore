@@ -74,10 +74,12 @@ paths:
       operationId: sponsorshipPolicy
       summary: Read legacy sponsorship and direct wallet-open policy
       description: >
-        `protocolVersion` at the top level is the Core protocol. The nested
-        `walletOpen.protocolVersion` is the live ledger protocol; consumers
-        must not conflate them. Free self-open is only available after an
-        explicit deployment opt-in and exact expected Mainnet identity match.
+        The legacy top-level `protocolVersion` is the active ledger protocol,
+        not the newest protocol supported by the Core binary. The additive
+        `walletOpen.protocolVersion` repeats that ledger value. Sponsorship
+        availability and its established thresholds are preserved. Direct
+        zero-fee self-open is available only on the exact Mainnet identity and
+        ledger protocol 16 or newer.
       responses:
         "200":
           description: Current policy; unavailable values fail closed
@@ -85,19 +87,22 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [enabled, requiredProtocol, protocolVersion, available, walletOpen]
+                required: [enabled, requiredProtocol, zeroReserveProtocol, selfOpenProtocol, selfOpenAvailable, protocolVersion, baseReserve, reservePerAccount, sponsorshipRequired, available, walletOpen]
                 properties:
                   enabled: { type: boolean, description: Legacy sponsorship opt-in }
-                  requiredProtocol: { type: integer, description: Minimum Core protocol for sponsorship }
-                  protocolVersion: { type: integer, nullable: true, description: Live Core protocol }
+                  requiredProtocol: { type: integer, description: Minimum ledger protocol for sponsorship }
+                  zeroReserveProtocol: { type: integer }
+                  selfOpenProtocol: { type: integer }
+                  selfOpenAvailable: { type: boolean }
+                  protocolVersion: { type: integer, nullable: true, description: Live ledger protocol }
                   baseReserve: { type: integer, nullable: true }
-                  reservePerAccount: { type: string, nullable: true, description: Legacy sponsor reserve }
-                  available: { type: boolean, description: Legacy protocol-gated sponsorship availability }
+                  reservePerAccount: { type: string, nullable: true }
+                  sponsorshipRequired: { type: boolean }
+                  available: { type: boolean, description: Legacy enabled and ledger-protocol-gated sponsorship availability }
                   walletOpen:
                     type: object
-                    required: [enabled, protocolVersion, selfOpenProtocol, zeroReserveProtocol, reservePerAccount, sponsorshipRequired, selfOpenAvailable]
+                    required: [protocolVersion, selfOpenProtocol, zeroReserveProtocol, reservePerAccount, sponsorshipRequired, selfOpenAvailable]
                     properties:
-                      enabled: { type: boolean, description: Explicit free self-open deployment opt-in }
                       protocolVersion: { type: integer, nullable: true, description: Live ledger protocol version }
                       selfOpenProtocol: { type: integer }
                       zeroReserveProtocol: { type: integer }

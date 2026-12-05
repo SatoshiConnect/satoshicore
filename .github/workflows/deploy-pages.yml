@@ -66,6 +66,8 @@ jobs:
             --env NSAT_CUSTODY_MASTER_KEY="$master_key" \
             --env NSAT_CUSTODY_BRIDGE_SECRET="$bridge_secret" \
             --env NSAT_CUSTODY_DATA_DIR=/tmp/wallet-custody \
+            --env NSAT_CHAT_RELAY=1 \
+            --env NSAT_CHAT_DB=/tmp/chat-relay.sqlite \
             "$image" >/dev/null
           trap 'docker stop "$name" >/dev/null 2>&1 || true' EXIT
           port="$(docker port "$name" 8787/tcp | sed 's/.*://')"
@@ -78,7 +80,9 @@ jobs:
           test "$ready" = true
           http_status="$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/v1/custody/wallet")"
           test "$http_status" = 401
-          echo "Gateway container booted with custody configured; unauthenticated custody access returned 401."
+          chat_status="$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/v1/chat/messages")"
+          test "$chat_status" = 401
+          echo "Gateway container booted with custody and chat relay configured; both protected routes returned 401 without credentials."
 
   build:
     name: Build static export

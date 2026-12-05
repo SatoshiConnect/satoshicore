@@ -1,8 +1,9 @@
-# SatoshiCore Web Wallet API Gateway — production image (zero dependencies)
-FROM node:20-alpine AS base
+# SatoshiCore Wallet and Chat Gateway production image
+FROM node:24-alpine AS base
 RUN addgroup -S gateway && adduser -S gateway -G gateway
 WORKDIR /app
-COPY server.js custody.js package.json ./
+COPY server.js custody.js chat-relay.mjs push.mjs package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
 USER gateway
 ENV PORT=8787
 EXPOSE 8787

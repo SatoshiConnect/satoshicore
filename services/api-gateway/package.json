@@ -2,13 +2,16 @@
   "name": "satoshicore-api-gateway",
   "version": "24.0.0",
   "private": true,
-  "description": "SatoshiCore wallet gateway — proxies public chain reads and signed transactions, with an opt-in encrypted Google-account custody service for web wallets.",
+  "description": "SatoshiCore wallet and chat gateway — proxies public chain reads and signed transactions, with encrypted Google-account custody.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test tests/gateway.test.js tests/custody.test.js tests/sdk-contract.test.mjs tests/sdk-identity.test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
+  },
+  "dependencies": {
+    "web-push": "4.0.0"
   }
 }
