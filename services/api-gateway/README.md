@@ -21,7 +21,7 @@ seeds and can recover them for the authenticated Google account.
 There is no wildcard proxying: only the listed routes exist. nsat-core
 administrative endpoints are unreachable through the gateway by design.
 
-## Configuration (environment variables only — no secrets)
+## Configuration
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -43,6 +43,7 @@ administrative endpoints are unreachable through the gateway by design.
 | `NSAT_FIREBASE_PROJECT_ID` | *(empty)* | Firebase project whose signed Google ID tokens are accepted |
 | `NSAT_CUSTODY_MASTER_KEY` | *(unset)* | Base64 encoding of one random 32-byte key; keep in a server secret manager, never in the website build or repository |
 | `NSAT_CUSTODY_BRIDGE_SECRET` | *(unset)* | Base64 encoding of the same random 32-byte service key configured as `WALLET_CUSTODY_BRIDGE_SECRET` on Chat; required for shared Wallet/Chat custody |
+| `NSAT_CUSTODY_BACKUP_KEY` | *(unset)* | Separate random 32-byte key for encrypting offline custody-vault backup archives; never reuse the master key |
 | `NSAT_CUSTODY_DATA_DIR` | `/var/lib/satoshicore/wallet-custody` | Persistent directory for per-account AES-256-GCM ciphertext files; directory 0700, files 0600 |
 
 Custody fails closed unless custody is enabled and the Firebase project,
@@ -58,6 +59,12 @@ online key rotation or remote deletion; do not enable it in production until
 operators have an access-controlled backup, restore, incident response and
 rotation procedure. Google sign-in authorizes recovery; it does not make the
 wallet non-custodial. See `SECURITY.md`.
+
+The offline backup CLI uses a distinct 32-byte backup key and writes only an
+AES-256-GCM encrypted archive with mode `0600`. Keep both keys in the approved
+secret manager, keep an encrypted copy of the archive off-host, and perform
+restore drills into a new empty directory. See `CUSTODY-BACKUP.md` for the
+operator procedure. The CLI never prints a key or wallet seed.
 
 The sponsorship policy keeps its existing top-level contract: `protocolVersion`
 is the live ledger version, `requiredProtocol` is the ledger sponsorship
