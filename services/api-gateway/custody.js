@@ -156,6 +156,122 @@ function bridgeKeyFromEnv(env = process.env) {
   return key;
 }
 
+// Chat bridge tokens are short lived and bind one request, but a process-local
+// Map alone forgets consumed tokens whenever the Gateway restarts. Keep a
+// small durable tombstone per jti so a captured token remains single-use for
+// its full validity window across restarts.
+function createBridgeReplayGuard({ directory, now = Date.now, maxEntries = 50_000 } = {}) {
+  if (!directory || !Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+    throw new Error('custody_replay_store_unavailable');
+  }
+  const dir = path.resolve(directory);
+  const consumed = new Map();
+  let ready = false;
+  let nextPruneAt = 0;
+
+  function filename(jti) {
+    return `${crypto.createHash('sha256').update(jti).digest('hex')}.json`;
+  }
+
+  async function syncDirectory() {
+    const handle = await fs.open(dir, 'r');
+    try { await handle.sync(); }
+    finally { await handle.close(); }
+  }
+
+  async function readExpiry(filePath) {
+    const info = await fs.lstat(filePath);
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 128 || (info.mode & 0o077) !== 0) {
+      throw new Error('custody_replay_store_unsafe');
+    }
+    let record;
+    try { record = JSON.parse(await fs.readFile(filePath, 'utf8')); }
+    catch { throw new Error('custody_replay_store_corrupt'); }
+    if (!record || Object.keys(record).sort().join(',') !== 'expiresAt,v'
+      || record.v !== 1 || !Number.isSafeInteger(record.expiresAt) || record.expiresAt < 0) {
+      throw new Error('custody_replay_store_corrupt');
+    }
+    return record.expiresAt;
+  }
+
+  async function pruneExpired(currentSeconds, force = false) {
+    const currentMs = now();
+    if (!force && currentMs < nextPruneAt) return;
+    nextPruneAt = currentMs + 30_000;
+    for (const [name, expiry] of consumed) {
+      if (expiry > currentSeconds) continue;
+      await fs.unlink(path.join(dir, name)).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      consumed.delete(name);
+    }
+  }
+
+  return Object.freeze({
+    async initialize() {
+      ready = false;
+      consumed.clear();
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const info = await fs.lstat(dir);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('custody_replay_store_unsafe');
+      await fs.chmod(dir, 0o700);
+      const currentSeconds = Math.floor(now() / 1000);
+      const names = await fs.readdir(dir);
+      if (names.length > maxEntries) throw new Error('custody_replay_store_full');
+      for (const name of names) {
+        if (!/^[a-f0-9]{64}\.json$/.test(name)) throw new Error('custody_replay_store_unsafe');
+        const filePath = path.join(dir, name);
+        const expiry = await readExpiry(filePath);
+        if (expiry <= currentSeconds) await fs.unlink(filePath);
+        else consumed.set(name, expiry);
+      }
+      if (consumed.size > maxEntries) throw new Error('custody_replay_store_full');
+      ready = true;
+      nextPruneAt = now() + 30_000;
+    },
+    async consume(jti, expiresAt) {
+      if (!ready) throw new Error('custody_replay_store_unavailable');
+      const currentMs = now();
+      const currentSeconds = Math.floor(currentMs / 1000);
+      if (typeof jti !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(jti)
+        || !Number.isSafeInteger(expiresAt) || expiresAt <= currentSeconds) {
+        throw new Error('custody_replay_store_unavailable');
+      }
+      await pruneExpired(currentSeconds);
+      const name = filename(jti);
+      const filePath = path.join(dir, name);
+      const rememberedExpiry = consumed.get(name);
+      if (rememberedExpiry && rememberedExpiry > currentSeconds) return false;
+      if (consumed.size >= maxEntries) throw new Error('custody_replay_store_full');
+
+      let handle;
+      try { handle = await fs.open(filePath, 'wx', 0o600); }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        const existingExpiry = await readExpiry(filePath);
+        if (existingExpiry > currentSeconds) {
+          consumed.set(name, existingExpiry);
+          return false;
+        }
+        await fs.unlink(filePath);
+        try { handle = await fs.open(filePath, 'wx', 0o600); }
+        catch (retryError) {
+          if (retryError.code === 'EEXIST') return false;
+          throw retryError;
+        }
+      }
+      try {
+        await handle.writeFile(JSON.stringify({ v: 1, expiresAt }));
+        await handle.sync();
+      } finally { await handle.close(); }
+      await fs.chmod(filePath, 0o600);
+      await syncDirectory();
+      consumed.set(name, expiresAt);
+      return true;
+    },
+  });
+}
+
 function verifyChatBridgeToken(token, { secret = bridgeKeyFromEnv(), nowSeconds = Math.floor(Date.now() / 1000), method, body } = {}) {
   if (!Buffer.isBuffer(secret) || secret.length !== 32 || typeof token !== 'string' || token.length > 4096) throw new Error('unauthorized');
   const parts = token.split('.');
@@ -317,10 +433,11 @@ function createCustodyVault({ directory, masterKey, randomBytes = crypto.randomB
   });
 }
 
-function createCustodyController({ vault, projectId, verify = verifyFirebaseIdToken, verifyBridge = verifyChatBridgeToken, now = Date.now } = {}) {
-  if (!vault || !projectId) throw new Error('custody_unavailable');
+function createCustodyController({ vault, projectId, verify = verifyFirebaseIdToken, verifyBridge = verifyChatBridgeToken, replayGuard = null, now = Date.now } = {}) {
+  if (!vault || !projectId || !replayGuard || typeof replayGuard.consume !== 'function') {
+    throw new Error('custody_unavailable');
+  }
   const buckets = new Map();
-  const consumedBridgeTokens = new Map();
   return async function handleCustody({ method, authorization, body }) {
     const match = /^Bearer ([A-Za-z0-9._~-]{20,8192})$/.exec(String(authorization || ''));
     if (!match) return { status: 401, body: { error: 'Google sign-in required.' } };
@@ -332,11 +449,11 @@ function createCustodyController({ vault, projectId, verify = verifyFirebaseIdTo
     }
     if (!identity?.uid) return { status: 401, body: { error: 'Google sign-in expired. Sign in again.' } };
     if (identity.bridge) {
-      const nowSeconds = Math.floor(now() / 1000);
-      for (const [jti, expires] of consumedBridgeTokens) if (expires <= nowSeconds) consumedBridgeTokens.delete(jti);
-      if (consumedBridgeTokens.has(identity.jti)) return { status: 401, body: { error: 'Google sign-in expired. Sign in again.' } };
-      consumedBridgeTokens.set(identity.jti, identity.exp);
-      if (consumedBridgeTokens.size > 50_000) return { status: 503, body: { error: 'Wallet recovery is temporarily unavailable.' } };
+      try {
+        if (!(await replayGuard.consume(identity.jti, identity.exp))) {
+          return { status: 401, body: { error: 'Google sign-in expired. Sign in again.' } };
+        }
+      } catch { return { status: 503, body: { error: 'Wallet recovery is temporarily unavailable.' } }; }
     }
 
     async function getCanonicalWallet() {
@@ -414,6 +531,6 @@ function createCustodyController({ vault, projectId, verify = verifyFirebaseIdTo
 
 module.exports = {
   createCustodyVault, createCustodyController, verifyFirebaseIdToken, verifyChatBridgeToken,
-  masterKeyFromEnv, bridgeKeyFromEnv,
+  createBridgeReplayGuard, masterKeyFromEnv, bridgeKeyFromEnv,
   addressForSeed, encodeStrkey, decodeStrkey, resetCertificateCache() { certificateCache = { keys: null, expiresAt: 0 }; },
 };

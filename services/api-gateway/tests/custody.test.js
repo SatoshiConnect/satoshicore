@@ -7,15 +7,23 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  createCustodyVault, createCustodyController, verifyFirebaseIdToken,
+  createCustodyVault, createCustodyController, createBridgeReplayGuard, verifyFirebaseIdToken,
   verifyChatBridgeToken, addressForSeed, encodeStrkey, resetCertificateCache,
 } = require('../custody');
 
 async function withVault(run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'sc-custody-'));
+  const replayDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'sc-custody-replay-'));
   const masterKey = crypto.randomBytes(32);
-  try { await run(createCustodyVault({ directory, masterKey }), { directory, masterKey }); }
-  finally { masterKey.fill(0); await fs.rm(directory, { recursive: true, force: true }); }
+  const replayGuard = createBridgeReplayGuard({ directory: replayDirectory });
+  try {
+    await replayGuard.initialize();
+    await run(createCustodyVault({ directory, masterKey }), { directory, masterKey, replayGuard });
+  } finally {
+    masterKey.fill(0);
+    await fs.rm(directory, { recursive: true, force: true });
+    await fs.rm(replayDirectory, { recursive: true, force: true });
+  }
 }
 
 test('custody creates one encrypted account key per Google uid and recovers it', async () => {
@@ -61,12 +69,12 @@ test('custody legacy import checks derived address and never replaces another ke
 });
 
 test('Firebase Google provider UID is the canonical wallet identity and migrates old Firebase-UID records', async () => {
-  await withVault(async (vault) => {
+  await withVault(async (vault, { replayGuard }) => {
     const key = crypto.randomBytes(32);
     const address = addressForSeed(key);
     const oldRecord = await vault.importSeed('firebase-local-uid', encodeStrkey(144, key), address);
     const controller = createCustodyController({
-      vault, projectId: 'test-project',
+      vault, projectId: 'test-project', replayGuard,
       verify: async () => ({ uid: 'google-provider-sub', firebaseUid: 'firebase-local-uid' }),
       verifyBridge: async () => { throw new Error('not a bridge request'); },
     });
@@ -175,29 +183,53 @@ test('Chat service bridge tokens are scoped, short-lived, and bind the stable Go
   secret.fill(0);
 });
 
-test('Chat bridge capabilities are single-use at the shared custody endpoint', async () => {
+test('Chat bridge capabilities remain single-use after a Gateway restart', async () => {
   await withVault(async (vault) => {
     const secret = crypto.randomBytes(32);
     const now = Math.floor(Date.now() / 1000);
+    const replayDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'sc-custody-replay-'));
     const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const requestBody = Buffer.from('{}');
     const claims = { iss: 'https://chat.satoshicore.org', aud: 'https://wallet.satoshicore.org/api/v1/custody/wallet', sub: 'stable-google-sub', method: 'POST', body_sha256: crypto.createHash('sha256').update(requestBody).digest('base64url'), iat: now, exp: now + 60, jti: crypto.randomBytes(18).toString('base64url') };
     const body = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
     const token = `${body}.${crypto.createHmac('sha256', secret).update(body).digest('base64url')}`;
-    const controller = createCustodyController({
-      vault, projectId: 'test-project', now: () => now * 1000,
-      verify: async () => { throw new Error('not a Firebase token'); },
-      verifyBridge: (value, options) => verifyChatBridgeToken(value, { ...options, secret }),
-    });
-    const auth = `Bearer ${token}`;
-    assert.equal((await controller({ method: 'POST', authorization: auth, body: requestBody })).status, 201);
-    assert.equal((await controller({ method: 'GET', authorization: auth })).status, 401);
-    secret.fill(0);
+    try {
+      const replayGuard = createBridgeReplayGuard({ directory: replayDirectory, now: () => now * 1000 });
+      await replayGuard.initialize();
+      const firstController = createCustodyController({
+        vault, projectId: 'test-project', now: () => now * 1000, replayGuard,
+        verify: async () => { throw new Error('not a Firebase token'); },
+        verifyBridge: (value, options) => verifyChatBridgeToken(value, { ...options, secret }),
+      });
+      const auth = `Bearer ${token}`;
+      assert.equal((await firstController({ method: 'POST', authorization: auth, body: requestBody })).status, 201);
+      const [storedName] = await fs.readdir(replayDirectory);
+      assert.equal(storedName, `${crypto.createHash('sha256').update(claims.jti).digest('hex')}.json`);
+      const storedPath = path.join(replayDirectory, storedName);
+      const storedInfo = await fs.lstat(storedPath);
+      assert.equal(storedInfo.mode & 0o777, 0o600);
+      const storedReplayRecord = await fs.readFile(storedPath, 'utf8');
+      assert.equal(storedReplayRecord.includes(claims.jti), false);
+      assert.equal(storedReplayRecord.includes(token), false);
+
+      // Recreate the guard and controller as a restarted Gateway process would.
+      const restartedGuard = createBridgeReplayGuard({ directory: replayDirectory, now: () => now * 1000 });
+      await restartedGuard.initialize();
+      const restartedController = createCustodyController({
+        vault, projectId: 'test-project', now: () => now * 1000, replayGuard: restartedGuard,
+        verify: async () => { throw new Error('not a Firebase token'); },
+        verifyBridge: (value, options) => verifyChatBridgeToken(value, { ...options, secret }),
+      });
+      assert.equal((await restartedController({ method: 'POST', authorization: auth, body: requestBody })).status, 401);
+    } finally {
+      secret.fill(0);
+      await fs.rm(replayDirectory, { recursive: true, force: true });
+    }
   });
 });
 
 test('Firebase Wallet login and Chat Google login recover the same canonical wallet', async () => {
-  await withVault(async (vault) => {
+  await withVault(async (vault, { replayGuard }) => {
     const secret = crypto.randomBytes(32);
     const now = Math.floor(Date.now() / 1000);
     const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -205,7 +237,7 @@ test('Firebase Wallet login and Chat Google login recover the same canonical wal
     const body = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
     const bridgeToken = `${body}.${crypto.createHmac('sha256', secret).update(body).digest('base64url')}`;
     const controller = createCustodyController({
-      vault, projectId: 'test-project', now: () => now * 1000,
+      vault, projectId: 'test-project', now: () => now * 1000, replayGuard,
       verify: async (token) => token === 'firebase-google-token-1234567890'
         ? { uid: 'stable-google-sub', firebaseUid: 'firebase-local-uid' }
         : Promise.reject(new Error('not a Firebase token')),
@@ -222,10 +254,10 @@ test('Firebase Wallet login and Chat Google login recover the same canonical wal
 });
 
 test('custody controller requires Google auth, limits requests and never changes an existing address', async () => {
-  await withVault(async (vault) => {
+  await withVault(async (vault, { replayGuard }) => {
     let now = 10_000;
     const controller = createCustodyController({
-      vault, projectId: 'test-project', now: () => now,
+      vault, projectId: 'test-project', now: () => now, replayGuard,
       verify: async (token) => token === 'google-token-12345678901234567890' ? { uid: 'google-user' } : Promise.reject(new Error('unauthorized')),
     });
     assert.equal((await controller({ method: 'GET', authorization: '' })).status, 401);

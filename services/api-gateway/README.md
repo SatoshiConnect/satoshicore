@@ -45,6 +45,7 @@ administrative endpoints are unreachable through the gateway by design.
 | `NSAT_CUSTODY_BRIDGE_SECRET` | *(unset)* | Base64 encoding of the same random 32-byte service key configured as `WALLET_CUSTODY_BRIDGE_SECRET` on Chat; required for shared Wallet/Chat custody |
 | `NSAT_CUSTODY_BACKUP_KEY` | *(unset)* | Separate random 32-byte key for encrypting offline custody-vault backup archives; never reuse the master key |
 | `NSAT_CUSTODY_DATA_DIR` | `/var/lib/satoshicore/wallet-custody` | Persistent directory for per-account AES-256-GCM ciphertext files; directory 0700, files 0600 |
+| `NSAT_CUSTODY_REPLAY_DIR` | `/var/lib/satoshicore/wallet-custody-bridge-replay` | Persistent 0700 directory for hashed, short-lived Chat bridge token IDs; records expire with the token |
 
 Custody fails closed unless custody is enabled and the Firebase project,
 master key, bridge key, and data directory are valid. At process startup, the
@@ -59,6 +60,11 @@ online key rotation or remote deletion; do not enable it in production until
 operators have an access-controlled backup, restore, incident response and
 rotation procedure. Google sign-in authorizes recovery; it does not make the
 wallet non-custodial. See `SECURITY.md`.
+
+The bridge replay directory must also be durable across Gateway restarts. It
+stores hashed token IDs and expiry times, never signed tokens or Google
+identities. If the directory is unavailable or unsafe, custody fails closed
+and `/health` reports it as unavailable.
 
 The offline backup CLI uses a distinct 32-byte backup key and writes only an
 AES-256-GCM encrypted archive with mode `0600`. Keep both keys in the approved

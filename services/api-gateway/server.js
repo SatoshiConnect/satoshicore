@@ -18,7 +18,7 @@
 const http = require('node:http');
 const net = require('node:net');
 const { URL } = require('node:url');
-const { createCustodyVault, createCustodyController, masterKeyFromEnv, bridgeKeyFromEnv, verifyChatBridgeToken } = require('./custody');
+const { createCustodyVault, createCustodyController, createBridgeReplayGuard, masterKeyFromEnv, bridgeKeyFromEnv, verifyChatBridgeToken } = require('./custody');
 
 const NSAT_MAINNET_ID = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
 const NSAT_FREE_SELF_OPEN_PROTOCOL = 16;
@@ -106,11 +106,13 @@ const CONFIG = {
 const CUSTODY_CONFIG = {
   projectId: String(process.env.NSAT_FIREBASE_PROJECT_ID || '').trim(),
   directory: process.env.NSAT_CUSTODY_DATA_DIR || '/var/lib/satoshicore/wallet-custody',
+  replayDirectory: process.env.NSAT_CUSTODY_REPLAY_DIR || '/var/lib/satoshicore/wallet-custody-bridge-replay',
   bridgeSecret: process.env.NSAT_CUSTODY_BRIDGE_SECRET || '',
   enabled: process.env.NSAT_CUSTODY_ENABLED === '1'
 };
 const custodyRateBuckets = new Map();
 let custodyVault = null;
+let custodyReplayGuard = null;
 let custodyController = null;
 
 // --- logging (structured, secret-free) -------------------------------------
@@ -124,9 +126,11 @@ try {
   if (CUSTODY_CONFIG.enabled && CUSTODY_CONFIG.projectId) {
     const bridgeSecret = bridgeKeyFromEnv({ NSAT_CUSTODY_BRIDGE_SECRET: CUSTODY_CONFIG.bridgeSecret });
     custodyVault = createCustodyVault({ directory: CUSTODY_CONFIG.directory, masterKey: masterKeyFromEnv() });
+    custodyReplayGuard = createBridgeReplayGuard({ directory: CUSTODY_CONFIG.replayDirectory });
     custodyController = createCustodyController({
       vault: custodyVault,
       projectId: CUSTODY_CONFIG.projectId,
+      replayGuard: custodyReplayGuard,
       verifyBridge: (token, options) => verifyChatBridgeToken(token, { ...options, secret: bridgeSecret })
     });
   }
@@ -1318,10 +1322,12 @@ async function startGateway() {
   if (custodyVault && custodyController) {
     try {
       await custodyVault.initialize();
+      await custodyReplayGuard.initialize();
     } catch {
       // Storage availability is part of custody readiness. Fail closed before
       // accepting requests so an invalid/unmounted volume is caught at boot.
       custodyVault = null;
+      custodyReplayGuard = null;
       custodyController = null;
       log('error', 'wallet_custody_disabled', { reason: 'secure_storage_unavailable' });
     }

@@ -15,8 +15,10 @@ verified Google provider UID (`firebase.identities["google.com"][0]`), so
 Firebase's local UID and Chat's Google `sub` resolve to the same wallet. Chat
 requests are separately authorized by a one-use, 60-second HS256 service token
 with fixed issuer and audience, bound to the HTTP method and exact request-body
-hash; the shared bridge secret is required before custody starts. At rest,
-each 32-byte Ed25519 seed is encrypted with
+hash. Consumed token IDs are hashed into a restricted persistent replay
+directory so a Gateway restart does not make a still-valid token reusable. The
+shared bridge secret and replay directory are required before custody starts.
+At rest, each 32-byte Ed25519 seed is encrypted with
 AES-256-GCM; the UID is an HMAC-derived filename, records are written with mode
 0600 beneath a 0700 directory, and authenticated additional data binds the
 record to its UID and public address. Responses are `Cache-Control: no-store`.
@@ -34,10 +36,11 @@ wallet must continue to show a transaction review before signing/submitting.
 
 `NSAT_CUSTODY_ENABLED` defaults off. Enabling shared custody requires a random
 32-byte `NSAT_CUSTODY_MASTER_KEY`, `NSAT_CUSTODY_BRIDGE_SECRET`,
-`NSAT_FIREBASE_PROJECT_ID`, and a persistent data directory. Configure the same
-bridge secret on the Chat backend. Keep both secrets in their respective
-server secret managers, never in a website build, and restrict filesystem and
-process access. Back up encrypted records and the master key separately.
+`NSAT_FIREBASE_PROJECT_ID`, a persistent wallet data directory, and a separate
+persistent replay directory. Configure the same bridge secret on the Chat
+backend. Keep both secrets in their respective server secret managers, never
+in a website build, and restrict filesystem and process access. Back up
+encrypted records and the master key separately.
 Losing the master key loses every custodied wallet. Rotation, deletion,
 administrative audit, and a multi-party signing control are not implemented;
 production enablement must wait for an operator runbook covering these gaps.
