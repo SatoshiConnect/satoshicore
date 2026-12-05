@@ -4,9 +4,10 @@
 // (default http://127.0.0.1:11626).
 //
 // Security invariants (SECURITY.md):
-//  - The gateway NEVER holds or handles private keys or seeds. Transaction
-//    signing is client-side; the gateway only relays already-signed
-//    envelopes to the core node.
+//  - Chain payments are signed client-side; the gateway only relays
+//    already-signed envelopes to the core node. The separately gated Google
+//    web-wallet custody route encrypts account seeds at rest and requires its
+//    dedicated master key; native and extension wallet keys stay device-only.
 //  - Read-only proxy of the core's public /info endpoint, plus signed-tx
 //    submission. No administrative core endpoints (bans, upgrades, forced
 //    ledger ops) are proxied — allowlist only.
@@ -17,6 +18,11 @@
 const http = require('node:http');
 const net = require('node:net');
 const { URL } = require('node:url');
+const { createCustodyVault, createCustodyController, createBridgeReplayGuard, masterKeyFromEnv, bridgeKeyFromEnv, verifyChatBridgeToken } = require('./custody');
+
+const NSAT_MAINNET_ID = 'NSAT Mainnet ; October 2026 ; bc3098829fffc717';
+const NSAT_FREE_SELF_OPEN_PROTOCOL = 16;
+const NSAT_ZERO_RESERVE_PROTOCOL = 15;
 
 const CONFIG = {
   port: Number(process.env.PORT) || 8787,
@@ -68,15 +74,19 @@ const CONFIG = {
   // exponential backoff, then propagate an explicit 503.
   busyRetries: Number(process.env.CORE_BUSY_RETRIES) || 4,
   busyBaseDelayMs: Number(process.env.CORE_BUSY_DELAY_MS) || 150,
-  // Account accessibility (Core protocol 30 reserve sponsorship). The
+  // Account accessibility (ledger protocol 14 sponsorship and later
+  // zero-reserve/self-open features). The
   // gateway holds NO keys: it publishes the policy the wallet gates on and
   // relays already-signed envelopes like any other transaction. Sponsorship
   // itself is executed by an operator-held sponsor account
   // (services/sponsor/sponsor-open.js).
   sponsorship: {
     enabled: process.env.NSAT_SPONSORSHIP_ENABLED === '1',
-    requiredProtocol: 30,
-    reserveUnits: 2
+    // Preserve the live policy contract: these thresholds refer to the
+    // protocol of the active ledger, not the newest protocol the Core binary
+    // can support.
+    requiredProtocol: 14,
+    reserveUnits: 3
   },
 
   // Read-only confirmation indexer. The upstream is fixed by configuration so a
@@ -93,11 +103,41 @@ const CONFIG = {
   expectedNetwork: (process.env.NSAT_EXPECTED_NETWORK || '').trim()
 };
 
+const CUSTODY_CONFIG = {
+  projectId: String(process.env.NSAT_FIREBASE_PROJECT_ID || '').trim(),
+  directory: process.env.NSAT_CUSTODY_DATA_DIR || '/var/lib/satoshicore/wallet-custody',
+  replayDirectory: process.env.NSAT_CUSTODY_REPLAY_DIR || '/var/lib/satoshicore/wallet-custody-bridge-replay',
+  bridgeSecret: process.env.NSAT_CUSTODY_BRIDGE_SECRET || '',
+  enabled: process.env.NSAT_CUSTODY_ENABLED === '1'
+};
+const custodyRateBuckets = new Map();
+let custodyVault = null;
+let custodyReplayGuard = null;
+let custodyController = null;
+
 // --- logging (structured, secret-free) -------------------------------------
 function log(level, event, fields = {}) {
   process.stdout.write(
     JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields }) + '\n'
   );
+}
+
+try {
+  if (CUSTODY_CONFIG.enabled && CUSTODY_CONFIG.projectId) {
+    const bridgeSecret = bridgeKeyFromEnv({ NSAT_CUSTODY_BRIDGE_SECRET: CUSTODY_CONFIG.bridgeSecret });
+    custodyVault = createCustodyVault({ directory: CUSTODY_CONFIG.directory, masterKey: masterKeyFromEnv() });
+    custodyReplayGuard = createBridgeReplayGuard({ directory: CUSTODY_CONFIG.replayDirectory });
+    custodyController = createCustodyController({
+      vault: custodyVault,
+      projectId: CUSTODY_CONFIG.projectId,
+      replayGuard: custodyReplayGuard,
+      verifyBridge: (token, options) => verifyChatBridgeToken(token, { ...options, secret: bridgeSecret })
+    });
+  }
+} catch {
+  // Never start a partially configured custodian. The API stays disabled and
+  // reports a generic unavailable response; secret/config details are not logged.
+  log('error', 'wallet_custody_disabled', { reason: 'required_configuration_missing_or_invalid' });
 }
 
 // --- client address ---------------------------------------------------------
@@ -219,7 +259,7 @@ function corsHeaders(req) {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-NSAT-Address, X-NSAT-Device, X-NSAT-Chat-Pub, X-NSAT-Chat-Delegation, X-NSAT-Ts, X-NSAT-Nonce, X-NSAT-Signature',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-NSAT-Address, X-NSAT-Device, X-NSAT-Chat-Pub, X-NSAT-Chat-Delegation, X-NSAT-Ts, X-NSAT-Nonce, X-NSAT-Signature',
       'Access-Control-Max-Age': '600'
     };
   }
@@ -851,7 +891,8 @@ const ROUTES = {
       status: 'ok',
       service: 'satoshicore-api-gateway',
       version: process.env.GATEWAY_VERSION || '24.0.0',
-      core: CONFIG.coreHttpUrl ? 'configured' : 'unset'
+      core: CONFIG.coreHttpUrl ? 'configured' : 'unset',
+      custody: custodyController ? 'ready' : CUSTODY_CONFIG.enabled ? 'unavailable' : 'disabled'
     });
   },
 
@@ -968,25 +1009,47 @@ const ROUTES = {
       } catch {
         return sendJson(res, 503, { error: 'core info malformed' }, req);
       }
-      const protocolVersion = Number(info && info.protocol_version);
+      const ledgerProtocolVersion = Number(info && info.ledger && info.ledger.version);
       const baseReserve = Number(info && info.ledger && info.ledger.baseReserve);
-      const hasProtocol = Number.isSafeInteger(protocolVersion) && protocolVersion > 0;
+      const hasLedgerProtocol = Number.isSafeInteger(ledgerProtocolVersion) && ledgerProtocolVersion > 0;
       const hasReserve = Number.isSafeInteger(baseReserve) && baseReserve > 0;
+      const exactMainnet = info.network === NSAT_MAINNET_ID;
+      const zeroReserveAvailable = exactMainnet && hasLedgerProtocol && ledgerProtocolVersion >= NSAT_ZERO_RESERVE_PROTOCOL;
+      const selfOpenAvailable = exactMainnet && hasLedgerProtocol && ledgerProtocolVersion >= NSAT_FREE_SELF_OPEN_PROTOCOL;
+      const walletOpen = {
+        protocolVersion: hasLedgerProtocol ? ledgerProtocolVersion : null,
+        selfOpenProtocol: NSAT_FREE_SELF_OPEN_PROTOCOL,
+        zeroReserveProtocol: NSAT_ZERO_RESERVE_PROTOCOL,
+        reservePerAccount: zeroReserveAvailable ? '0' : null,
+        sponsorshipRequired: !zeroReserveAvailable,
+        selfOpenAvailable: Boolean(selfOpenAvailable)
+      };
       sendJson(res, 200, {
         enabled: CONFIG.sponsorship.enabled,
         requiredProtocol: CONFIG.sponsorship.requiredProtocol,
-        protocolVersion: hasProtocol ? protocolVersion : null,
+        zeroReserveProtocol: NSAT_ZERO_RESERVE_PROTOCOL,
+        selfOpenProtocol: NSAT_FREE_SELF_OPEN_PROTOCOL,
+        selfOpenAvailable: Boolean(selfOpenAvailable),
+        protocolVersion: hasLedgerProtocol ? ledgerProtocolVersion : null,
         baseReserve: hasReserve ? baseReserve : null,
         // Exact integer as a decimal string: reserves are treasury-scale.
         reservePerAccount: hasReserve
-          ? String(BigInt(baseReserve) * BigInt(CONFIG.sponsorship.reserveUnits))
+          ? zeroReserveAvailable
+            ? '0'
+            : String(BigInt(baseReserve) * BigInt(CONFIG.sponsorship.reserveUnits))
           : null,
+        sponsorshipRequired: !zeroReserveAvailable,
         // The flow is only offerable when the deployment opted in AND the
-        // ledger itself has reached the protocol that supports it.
+        // live ledger itself has reached the required ledger protocol. Keep
+        // this legacy boolean independent of the direct, free self-open path.
         available: Boolean(
-          CONFIG.sponsorship.enabled && hasProtocol &&
-          protocolVersion >= CONFIG.sponsorship.requiredProtocol
-        )
+          CONFIG.sponsorship.enabled && hasLedgerProtocol &&
+          ledgerProtocolVersion >= CONFIG.sponsorship.requiredProtocol
+        ),
+        // Additive, explicit shape for clients provisioning their own wallet.
+        // The top-level legacy fields above deliberately retain their existing
+        // ledger-protocol semantics and values.
+        walletOpen
       }, req);
     } catch (err) {
       log('error', 'sponsorship_policy_failed', { error: err.message });
@@ -1208,7 +1271,21 @@ function createServer() {
       return handleIndexerRoute(req, res, pathname);
     }
 
-    const route = ROUTES[`${req.method} ${pathname}`];
+    const isCustodyRoute = pathname === '/api/v1/custody/wallet';
+    if (isCustodyRoute && !['GET', 'POST'].includes(req.method)) {
+      return sendJson(res, 405, { error: 'method not allowed' }, req, { Allow: 'GET, POST, OPTIONS' });
+    }
+    const route = isCustodyRoute
+      ? async (request, response, body) => {
+        if (!custodyController) return sendJson(response, 503, { error: 'Wallet recovery is not configured on this server.' }, request);
+        const result = await custodyController({
+          method: request.method,
+          authorization: request.headers.authorization,
+          body
+        });
+        sendJson(response, result.status, result.body, request);
+      }
+      : ROUTES[`${req.method} ${pathname}`];
     if (!route) {
       return sendJson(res, 404, { error: 'not found' });
     }
@@ -1241,7 +1318,21 @@ function createServer() {
   });
 }
 
-if (require.main === module) {
+async function startGateway() {
+  if (custodyVault && custodyController) {
+    try {
+      await custodyVault.initialize();
+      await custodyReplayGuard.initialize();
+    } catch {
+      // Storage availability is part of custody readiness. Fail closed before
+      // accepting requests so an invalid/unmounted volume is caught at boot.
+      custodyVault = null;
+      custodyReplayGuard = null;
+      custodyController = null;
+      log('error', 'wallet_custody_disabled', { reason: 'secure_storage_unavailable' });
+    }
+  }
+
   const server = createServer();
   server.listen(CONFIG.port, CONFIG.bindHost, () => {
     log('info', 'gateway_listening', {
@@ -1250,6 +1341,14 @@ if (require.main === module) {
       core: CONFIG.coreHttpUrl,
       allowed_origins: CONFIG.allowedOrigins.length || 'none'
     });
+  });
+  return server;
+}
+
+if (require.main === module) {
+  startGateway().catch(() => {
+    log('error', 'gateway_start_failed', { reason: 'startup_error' });
+    process.exitCode = 1;
   });
 }
 

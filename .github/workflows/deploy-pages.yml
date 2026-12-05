@@ -51,6 +51,40 @@ jobs:
         working-directory: services/api-gateway
         run: npm test
 
+      - name: Build and smoke-test the production gateway image
+        run: |
+          set -eu
+          image="satoshicore-api-gateway-smoke:${GITHUB_SHA}"
+          name="gateway-smoke-${GITHUB_RUN_ID}"
+          docker build -t "$image" services/api-gateway
+          master_key="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          bridge_secret="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          docker run --detach --rm --name "$name" \
+            --publish 127.0.0.1::8787 \
+            --env NSAT_CUSTODY_ENABLED=1 \
+            --env NSAT_FIREBASE_PROJECT_ID=ci-test-project \
+            --env NSAT_CUSTODY_MASTER_KEY="$master_key" \
+            --env NSAT_CUSTODY_BRIDGE_SECRET="$bridge_secret" \
+            --env NSAT_CUSTODY_DATA_DIR=/tmp/wallet-custody \
+            --env NSAT_CUSTODY_REPLAY_DIR=/tmp/wallet-custody-replay \
+            --env NSAT_CHAT_RELAY=1 \
+            --env NSAT_CHAT_DB=/tmp/chat-relay.sqlite \
+            "$image" >/dev/null
+          trap 'docker stop "$name" >/dev/null 2>&1 || true' EXIT
+          port="$(docker port "$name" 8787/tcp | sed 's/.*://')"
+          url="http://127.0.0.1:$port"
+          ready=false
+          for _ in $(seq 1 30); do
+            if curl -fsS "$url/health" >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          http_status="$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/v1/custody/wallet")"
+          test "$http_status" = 401
+          chat_status="$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/v1/chat/messages")"
+          test "$chat_status" = 401
+          echo "Gateway container booted with custody and chat relay configured; both protected routes returned 401 without credentials."
+
   build:
     name: Build static export
     runs-on: ubuntu-latest

@@ -4,15 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isGatewayConfigured, isIndexerConfigured, EXPECTED_NETWORK_ID,
   verifyNetworkIdentity, getChainInfo, getAccount, getAccountHistory, getMintStatus,
-  readAccountBalance, submitSignedTransaction, estimateFee, formatExactBalance,
-  waitForConfirmation, accountEventsUrl,
+  readAccountBalance, submitSignedTransaction, estimateFee, formatExactBalance, getCustodialWallet,
+  getSponsorshipPolicy, waitForConfirmation, accountEventsUrl,
 } from '../lib/nsatClient';
 import {
   keystoreCreate, keystoreImport, keystoreUnlock, keystoreList,
   keystoreExport, keystoreRestore, keystoreRemove, zeroSeed, MIN_PASSWORD_LENGTH,
   buildSignedTx, historyLoad, historyClear, historyPush, historyPatch,
 } from '../lib/nsatWallet';
-import { decodeSeed, encodeG } from '../lib/nsatCodec';
+import { decodeSeed, encodeG, encodeSeed } from '../lib/nsatCodec';
 import nacl from 'tweetnacl';
 // Shared send gate (mirror of the desktop/prototype reason contract — one
 // source of truth for WHY a send is blocked; see NSAT-WALLET-BUTTON-STATES).
@@ -52,17 +52,17 @@ import ThemeToggle from './ThemeToggle';
 import { recordDriveBackup } from '../lib/backupReminder';
 import { NSAT } from '../lib/nsatToken';
 import { confirmMessengerWalletLink, readMessengerWalletLink } from '../lib/messengerWalletLink.js';
+import { buildSelfOpenTx, selfOpenGate } from '../lib/nsatSelfOpen';
 
 // Full transactional Web Wallet rendered in the ORIGINAL DESKTOP WALLET
 // DESIGN (canonical source: nsat-core desktop/satoshicore-wallet
 // tauri/ui/src/{theme.css,App.tsx} — see app/wallet/wallet.css).
 //
-// Everything user-facing happens in the browser; the gateway only ever
-// relays ALREADY-SIGNED envelopes and read-only queries. No private key
-// material is ever transmitted, logged, or held server-side. Shielded
-// operations are intentionally NOT offered here (native Orchard kernel
-// required) — the Shielded page shows the honest gate state instead and
-// points at the Desktop Wallet, exactly as the desktop build does.
+// This Google-linked web-wallet build stores an encrypted custody record in
+// the gateway and restores the signing key after Google authentication. The
+// gateway can recover the key; native and extension builds remain device-only.
+// Shielded operations are intentionally NOT offered here (native Orchard
+// kernel required) — the Shielded page shows the honest gate state instead.
 //
 // Session identity model: the unlocked wallet name + seed live in React
 // state only. A reload clears signing power; the UI re-derives everything
@@ -141,6 +141,22 @@ function mergeHistory(prev, doc) {
   return [...prev, ...add];
 }
 
+function sessionFromCustody(result, name) {
+  const seed32 = decodeSeed(result?.seed || '');
+  let keyPair;
+  try {
+    keyPair = nacl.sign.keyPair.fromSeed(seed32);
+    const address = encodeG(keyPair.publicKey);
+    if (address !== result?.address) throw new Error('custody_wallet_mismatch');
+    return { name, pubkey: address, seed32 };
+  } catch (error) {
+    zeroSeed(seed32);
+    throw error;
+  } finally {
+    keyPair?.secretKey?.fill(0);
+  }
+}
+
 export default function WalletPanel() {
   // The wallet is an app-like surface on touch devices, not a document to
   // pinch-zoom or drag around. Keep its viewport at device scale while mounted;
@@ -168,8 +184,13 @@ export default function WalletPanel() {
   const [wallets, setWallets] = useState([]);
   const [biometricWallets, setBiometricWallets] = useState([]);
   const [active, setActive] = useState(null);    // { name, pubkey, seed32 }
+  const [custodyWallet, setCustodyWallet] = useState(null); // { name, pubkey }
+  const [custodyPhase, setCustodyPhase] = useState('idle'); // idle | loading | ready | migration | restore | error
+  const [custodyRetry, setCustodyRetry] = useState(0);
+  const custodyGeneration = useRef(0);
   const [balance, setBalance] = useState(null);  // exact stroops string
   const [funded, setFunded] = useState(null);    // true / false / unknown
+  const [selfOpenPolicy, setSelfOpenPolicy] = useState(null);
   // Watch-only: PUBLIC addresses linked to the signed-in website account. They
   // show a balance and a receive screen on a device with no key, and can do
   // nothing else — there is no seed here, so nothing can be signed. One account
@@ -385,6 +406,8 @@ export default function WalletPanel() {
     setOverviewWalletStates({});
     setPrimaryAddress('');
     setProfileId('');
+    setCustodyWallet(null);
+    setCustodyPhase('idle');
     setSendRecipientBalances({});
     setToast(null);
     setPage(CHAT_RELAY_ENABLED ? 'chat' : 'overview');
@@ -409,7 +432,7 @@ export default function WalletPanel() {
   useEffect(() => {
     const had = lastAccountUid.current;
     lastAccountUid.current = accountUid;
-    if (had && !accountUid) endSession();
+    if (had && had !== accountUid) endSession();
   }, [accountUid, endSession]);
 
   // An in-app route change unmounts this panel without a pagehide event, so
@@ -475,6 +498,63 @@ export default function WalletPanel() {
 
   const configured = isGatewayConfigured();
 
+  // Google sign-in restores the account's custody record on any device. New
+  // Google accounts get their first key on the gateway; a pre-custody local
+  // wallet is never replaced and must be unlocked once to migrate its exact
+  // existing address. A known linked address without a local key is not
+  // silently replaced with a different account.
+  useEffect(() => {
+    const generation = ++custodyGeneration.current;
+    let alive = true;
+    const isCurrent = () => alive && generation === custodyGeneration.current;
+    if (!SHOW_GOOGLE_ACCOUNT || !accountUid || !accountEmail || !configured) {
+      setCustodyWallet(null);
+      setCustodyPhase('idle');
+      return () => { alive = false; };
+    }
+
+    async function restoreAccountWallet() {
+      setCustodyPhase('loading');
+      let result;
+      try {
+        result = await getCustodialWallet();
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+        const ownedLocal = keystoreList().filter((wallet) =>
+          ownerOf(wallet.name).trim().toLowerCase() === accountEmail.trim().toLowerCase());
+        const profile = await readMyProfile().catch(() => null);
+        if (ownedLocal.length) {
+          if (isCurrent()) setCustodyPhase('migration');
+          return;
+        }
+        if (profile?.primaryAddress && ACCOUNT_RE.test(profile.primaryAddress)) {
+          if (isCurrent()) setCustodyPhase('restore');
+          return;
+        }
+        result = await getCustodialWallet({ create: true });
+      }
+      const localMatch = keystoreList().find((wallet) => wallet.pubkey === result?.address);
+      const baseName = localMatch?.name || walletNameForAccount(accountEmail);
+      const collision = keystoreList().some((wallet) => wallet.name === baseName && wallet.pubkey !== result?.address);
+      const name = collision ? `${baseName.slice(0, 20)} · Google` : baseName;
+      const session = sessionFromCustody(result, name);
+      if (!isCurrent() || generation !== custodyGeneration.current) {
+        zeroSeed(session.seed32);
+        return;
+      }
+      setCustodyWallet({ name, pubkey: session.pubkey });
+      setCustodyPhase('ready');
+      setUnlockName(name);
+      if (!activeRef.current) activateWallet(session);
+      else zeroSeed(session.seed32);
+    }
+
+    restoreAccountWallet().catch(() => {
+      if (isCurrent()) setCustodyPhase('error');
+    });
+    return () => { alive = false; };
+  }, [accountUid, accountEmail, configured, activateWallet, custodyRetry]);
+
   const verifyNetwork = useCallback(async () => {
     if (!configured) {
       setNet({ ok: false, network: null, reason: 'gateway not configured' });
@@ -496,8 +576,12 @@ export default function WalletPanel() {
   // previous person's wallet list. Without the bound account, only unbound
   // wallets are listed. Signing back in as the bound account brings the rest back.
   const visibleWallets = useCallback(() => (
-    walletsForAccount(keystoreList(), accountEmail, { signInRequired })
-  ), [accountEmail, signInRequired]);
+    (() => {
+      const local = walletsForAccount(keystoreList(), accountEmail, { signInRequired });
+      if (!custodyWallet || local.some((wallet) => wallet.pubkey === custodyWallet.pubkey)) return local;
+      return [...local, { name: custodyWallet.name, pubkey: custodyWallet.pubkey, custodial: true }];
+    })()
+  ), [accountEmail, custodyWallet, signInRequired]);
 
   const refreshWallets = useCallback(() => {
     const listed = visibleWallets();
@@ -544,6 +628,33 @@ export default function WalletPanel() {
   }, []);
 
   useEffect(() => { void verifyNetwork(); }, [verifyNetwork]);
+
+  // Read the live, Mainnet-gated policy only for an unlocked address with no
+  // on-chain account. This is discovery only; opening still requires a tap.
+  useEffect(() => {
+    let alive = true;
+    setSelfOpenPolicy(null);
+    if (!active?.pubkey || funded !== false || !net?.ok || net.network !== EXPECTED_NETWORK_ID) {
+      return () => { alive = false; };
+    }
+    getSponsorshipPolicy().then((policy) => {
+      if (!alive) return;
+      const walletOpen = policy?.walletOpen || policy;
+      const gate = selfOpenGate({
+        network: net.network,
+        expectedNetwork: EXPECTED_NETWORK_ID,
+        protocolVersion: walletOpen?.protocolVersion ?? policy?.protocolVersion,
+      });
+      setSelfOpenPolicy({
+        available: gate.available && walletOpen?.selfOpenAvailable === true,
+        reason: gate.reason || (walletOpen?.selfOpenAvailable === true
+          ? null : 'Free wallet opening is not enabled by the live Mainnet policy.'),
+      });
+    }).catch(() => {
+      if (alive) setSelfOpenPolicy({ available: false, reason: 'Could not check the live Mainnet wallet-opening policy. Retry in a moment.' });
+    });
+    return () => { alive = false; };
+  }, [active?.pubkey, funded, net?.ok, net?.network]);
 
   // Ledger height for the policy-issuance figure: public, cheap, key-free, so
   // it can run every few seconds whether or not a wallet is unlocked.
@@ -1070,10 +1181,37 @@ export default function WalletPanel() {
     e.preventDefault();
     const name = unlockTarget;
     if (!name) return;
+    const local = visibleWalletNamed(keystoreList(), accountEmail, name, { signInRequired });
+    if (custodyWallet?.name === name && (!local || local.pubkey === custodyWallet.pubkey)) {
+      const ok = await unlockWithGoogle(name);
+      if (ok) setUnlockName('');
+      return;
+    }
     const password = unlockPass;
     setUnlockPass('');
     const ok = await unlockWithPassword(name, password);
     if (ok) setUnlockName('');
+  }
+
+  async function unlockWithGoogle(name = custodyWallet?.name) {
+    if (!name || !custodyWallet || name !== custodyWallet.name) return false;
+    const operationEpoch = lockEpoch.current;
+    setBusy(true);
+    try {
+      const result = await getCustodialWallet();
+      if (result?.address !== custodyWallet.pubkey) throw new Error('The Google wallet address changed. Signing was stopped.');
+      const session = sessionFromCustody(result, name);
+      if (operationEpoch !== lockEpoch.current || !accountUid) {
+        zeroSeed(session.seed32);
+        return false;
+      }
+      activateWallet(session);
+      notify('Wallet unlocked with your Google account.', 'ok');
+      return true;
+    } catch (error) {
+      notify(String(error?.message || 'Could not unlock this wallet. Sign in with Google again and retry.'), 'err');
+      return false;
+    } finally { setBusy(false); }
   }
 
   // One unlock path for both the sign-in card and the account switcher. The
@@ -1097,6 +1235,23 @@ export default function WalletPanel() {
       if (operationEpoch !== lockEpoch.current) {
         zeroSeed(seed32);
         return false;
+      }
+      if (custodyPhase === 'migration' && accountUid) {
+        try {
+          const migrated = await getCustodialWallet({ seed: encodeSeed(seed32), address: entry.pubkey });
+          if (operationEpoch !== lockEpoch.current || !accountUid) {
+            zeroSeed(seed32);
+            return false;
+          }
+          if (migrated.address !== entry.pubkey) throw new Error('wallet_address_mismatch');
+          setCustodyWallet({ name, pubkey: entry.pubkey });
+          setCustodyPhase('ready');
+          notify('Wallet moved to Google account recovery. This password is no longer needed to unlock it.', 'ok');
+        } catch {
+          // Keep the old device key usable if the custody service is not ready;
+          // no local record is replaced and the existing address is preserved.
+          notify('Wallet opened on this device. Google recovery setup is incomplete; your wallet was not changed.', 'warn');
+        }
       }
       // The keystore's own integrity check proves the decrypted seed belongs to
       // this entry's address, so the visible address is the one we sign with.
@@ -1566,6 +1721,89 @@ export default function WalletPanel() {
     }
   }
 
+  async function openActiveAccount() {
+    const session = activeRef.current;
+    if (!session?.seed32 || !session.pubkey) {
+      notify('Sign in with Google to unlock your wallet before activating it.', 'err');
+      return false;
+    }
+    if (busy) return false;
+    const operationEpoch = lockEpoch.current;
+    const seed32 = session.seed32.slice();
+    pendingSeedsRef.current.add(seed32);
+    const canContinue = () => operationEpoch === lockEpoch.current && activeRef.current === session;
+    const requireActiveSession = () => {
+      if (!canContinue()) throw new Error('Wallet locked — activation cancelled before submission.');
+    };
+    setBusy(true);
+    try {
+      requireActiveSession();
+      const verified = await verifyNetworkIdentity();
+      requireActiveSession();
+      if (!verified.ok || verified.network !== EXPECTED_NETWORK_ID) {
+        throw new Error('Mainnet identity could not be verified. Nothing was signed or submitted.');
+      }
+      const policy = await getSponsorshipPolicy();
+      requireActiveSession();
+      const walletOpen = policy?.walletOpen || policy;
+      const gate = selfOpenGate({
+        network: verified.network,
+        expectedNetwork: EXPECTED_NETWORK_ID,
+        protocolVersion: walletOpen?.protocolVersion ?? policy?.protocolVersion,
+      });
+      if (!gate.available || walletOpen?.selfOpenAvailable !== true) {
+        throw new Error(gate.reason || 'Free wallet opening is not enabled by the verified Mainnet policy.');
+      }
+
+      let account;
+      try {
+        account = await getAccount(session.pubkey);
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+      requireActiveSession();
+      if (account?.status === 'ok') {
+        await refreshBalance(session.pubkey);
+        notify('This wallet already has a Mainnet account. Its balance has been refreshed.', 'ok');
+        return true;
+      }
+      if (account && !['not_found', 'missing'].includes(account.status)) {
+        throw new Error('Could not confirm whether this wallet is already open. Nothing was signed or submitted.');
+      }
+
+      const signed = await buildSelfOpenTx({ seed32, netPassphrase: EXPECTED_NETWORK_ID });
+      requireActiveSession();
+      const submitted = await submitSignedTransaction(signed.envelopeBase64);
+      if (!['PENDING', 'DUPLICATE'].includes(submitted?.status)) {
+        throw new Error(`Mainnet did not accept the wallet-opening transaction (${submitted?.status || 'unknown'}).`);
+      }
+      notify('Free wallet opening submitted. Waiting for Mainnet to confirm it…', 'warn');
+      const verdict = await waitForConfirmation(signed.txHashHex, {
+        submittedAt: Math.floor(Date.now() / 1000),
+        timeoutMs: 90_000,
+      });
+      if (verdict.status === 'confirmed') {
+        await refreshBalance(session.pubkey);
+        notify(`Wallet opened for free on Mainnet at ledger ${verdict.ledger}.`, 'ok');
+        void verifyNetwork();
+        return true;
+      }
+      if (verdict.status === 'failed') {
+        notify(`Mainnet included the opening transaction but rejected it (${verdict.result_code || 'unknown result'}). No fee was charged.`, 'err');
+        return false;
+      }
+      notify(`Opening is not confirmed yet. Check again using transaction ${signed.txHashHex}.`, 'warn');
+      return false;
+    } catch (error) {
+      notify(String(error?.message || 'Could not open the wallet for free. Retry after checking the network.'), 'err');
+      return false;
+    } finally {
+      zeroSeed(seed32);
+      pendingSeedsRef.current.delete(seed32);
+      setBusy(false);
+    }
+  }
+
   // Chat payments require a fresh local approval on every transfer. A Google
   // session only selects the account; it never supplies signing authority.
   async function sendCoinsFromChat(
@@ -1654,7 +1892,7 @@ export default function WalletPanel() {
   const amtInt = /^\d+$/.test(amount.replace(/[,_ ]/g, ''))
     && BigInt(amount.replace(/[,_ ]/g, '') || '0') > 0n;
   const destOk = ACCOUNT_RE.test(dest.trim()) && dest.trim() !== active?.pubkey;
-  const hasWallets = wallets.length > 0;
+  const hasWallets = wallets.length > 0 || Boolean(custodyWallet);
   // Wallets still encrypted on this device but bound to a Google account that is
   // not signed in here: they are not listed, and the unlock form says so instead
   // of looking empty.
@@ -1672,6 +1910,9 @@ export default function WalletPanel() {
             <h1 className="nw-visually-hidden">NSAT Wallet</h1>
             {messengerLinkChallenge ? <p className="nw-chat-link-hint" role="status">Sign in with Google, then unlock a wallet to approve the one-time SatoshiCore Chat link.</p> : null}
             {messengerLinkError ? <p className="nw-chat-link-error" role="alert">{messengerLinkError}</p> : null}
+            <p className="nw-small nw-dim" role="note">
+              This Google-linked web wallet stores an encrypted recovery key with SatoshiCore so it can follow your Google account to another device. SatoshiCore can recover this key. Review every payment before you confirm it.
+            </p>
             <GoogleAccount variant="gate" />
           </main>
         </div>
@@ -1749,6 +1990,32 @@ export default function WalletPanel() {
             </p>
           )}
 
+          {custodyPhase === 'loading' && !active ? (
+            <section className="nw-card" role="status" aria-live="polite">
+              <h2 style={{ color: 'var(--text)' }}>Opening your Google wallet</h2>
+              <p className="nw-small nw-dim">Securely restoring the wallet linked to this account…</p>
+            </section>
+          ) : null}
+          {custodyPhase === 'migration' ? (
+            <section className="nw-card" role="status">
+              <h2 style={{ color: 'var(--text)' }}>Move this wallet to Google recovery</h2>
+              <p className="nw-small nw-dim">This wallet was created before Google recovery was enabled. Unlock it once on this device to preserve its exact address. After migration, Google sign-in will unlock it on your other devices.</p>
+            </section>
+          ) : null}
+          {custodyPhase === 'restore' ? (
+            <section className="nw-card" role="alert">
+              <h2 style={{ color: 'var(--text)' }}>Recover your existing wallet</h2>
+              <p className="nw-small nw-dim">This Google account already has a wallet address, but its signing key is not available on this device. Open the wallet on the original device and unlock it once to migrate, or restore its recovery key. No replacement wallet was created.</p>
+            </section>
+          ) : null}
+          {custodyPhase === 'error' ? (
+            <section className="nw-card" role="alert">
+              <h2 style={{ color: 'var(--text)' }}>Could not open your Google wallet</h2>
+              <p className="nw-small nw-dim">Your wallet was not changed. Check your connection and try again.</p>
+              <button type="button" className="nw-send-btn" disabled={busy} onClick={() => setCustodyRetry((value) => value + 1)}>Try again</button>
+            </section>
+          ) : null}
+
           {/* Chats carries its own header, so it does not repeat the page title
            * above the conversation list. */}
           {page !== 'overview' && page !== 'chat' && (
@@ -1766,7 +2033,7 @@ export default function WalletPanel() {
 
           {/* Locked state: unlocking is the only thing that matters, so it is
            * a card in the flow instead of a control in a toolbar. */}
-          {!active && hasWallets && (
+          {!active && hasWallets && custodyPhase !== 'loading' && (
             <form className="nw-unlock nw-unlock-card" onSubmit={doUnlock}
               ref={unlockCardRef}
               style={{ scrollMarginTop: 96 }}>
@@ -1785,7 +2052,15 @@ export default function WalletPanel() {
                   {wallets.map(w => <option key={w.name} value={w.name}>{w.name}</option>)}
                 </select>
               ) : null}
-              {unlockTarget && biometricWallets.includes(unlockTarget) && !usePasswordUnlock ? (
+              {custodyWallet?.name === unlockTarget ? (
+                <>
+                  <p className="nw-small nw-dim">This wallet is protected by your signed-in Google account.</p>
+                  <button type="button" className="nw-send-btn" disabled={busy}
+                    onClick={() => void unlockWithGoogle(unlockTarget)}>
+                    {busy ? 'Unlocking…' : 'Unlock with Google'}
+                  </button>
+                </>
+              ) : unlockTarget && biometricWallets.includes(unlockTarget) && !usePasswordUnlock ? (
                 <>
                   <button type="button" className="nw-send-btn" disabled={busy}
                     onClick={() => void unlockWithDevice(unlockTarget)}>
@@ -1836,6 +2111,7 @@ export default function WalletPanel() {
           {page === 'overview' && !(watchAddress && !active && wallets.length === 0) && (
             <OverviewPage active={active} wallets={wallets} balance={balance} funded={funded}
               walletChainStates={overviewWalletStates} baseReserve={reserve}
+              selfOpenPolicy={selfOpenPolicy} selfOpenBusy={busy} onSelfOpen={openActiveAccount}
               bus={{ busy, doCreate, doImport, newName, setNewName, newPass, setNewPass,
                 importSeed, setImportSeed, accountEmail }}
               net={{ net, netOk, ledger: liveLedger ?? ledger, fee, reserve }}
@@ -2343,7 +2619,7 @@ function WatchOnlyHome({ address, addresses = [], balance, funded, onSelect, onR
 }
 
 /* ------------------------- On-chain wallet status ----------------------- */
-function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' }) {
+function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '', selfOpenAvailable = false }) {
   if (!wallets?.length) return null;
   const reserveKnown = Number.isSafeInteger(baseReserve) && baseReserve > 0;
   const minimum = reserveKnown ? (BigInt(baseReserve) * 2n).toString() : null;
@@ -2380,7 +2656,9 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
                 </span>
                 {notCreated && (
                   <span className="nw-small nw-chain-minimum">
-                    {minimum
+                    {selfOpenAvailable && wallet.name === activeName
+                      ? 'This active wallet can open its Mainnet account with zero balance and zero fee.'
+                      : minimum
                       ? `Needs at least ${fmtGroup(minimum)} NSAT in its first deposit (2× live base reserve).`
                       : 'Minimum first deposit unavailable — waiting for the live base reserve.'}
                   </span>
@@ -2392,7 +2670,9 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
       </ul>
       {missing.length > 0 && (
         <p className="nw-small nw-dim" style={{ margin: '10px 0 0' }}>
-          Until a wallet receives its minimum first deposit, it has no account on-chain and cannot send.
+          {selfOpenAvailable
+            ? 'Open the active wallet for free before sending. Other wallets need to be opened from their own unlocked session.'
+            : 'Until a wallet receives its minimum first deposit, it has no account on-chain and cannot send.'}
         </p>
       )}
     </section>
@@ -2400,7 +2680,7 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
 }
 
 /* --------------------------------- Overview ------------------------------ */
-function OverviewPage({ active, wallets, balance, funded, walletChainStates, baseReserve, bus, net, profileId, notify, onSend, onReceive, onActivity, onManage }) {
+function OverviewPage({ active, wallets, balance, funded, walletChainStates, baseReserve, selfOpenPolicy, selfOpenBusy, onSelfOpen, bus, net, profileId, notify, onSend, onReceive, onActivity, onManage }) {
   // First run is one decision, not two competing forms: a phone wallet offers
   // Create or Import as a segmented control, then shows the chosen form.
   const [mode, setMode] = useState('create');
@@ -2532,7 +2812,29 @@ function OverviewPage({ active, wallets, balance, funded, walletChainStates, bas
       </section>
 
       {wallets.length > 0 && (
-        <WalletChainStatus wallets={wallets} states={walletChainStates} baseReserve={baseReserve} activeName={active.name} />
+        <WalletChainStatus wallets={wallets} states={walletChainStates} baseReserve={baseReserve}
+          activeName={active.name} selfOpenAvailable={selfOpenPolicy?.available === true} />
+      )}
+
+      {funded === false && (
+        <section className="nw-card nw-free-wallet-open" aria-labelledby="nw-free-wallet-open-title">
+          <h2 id="nw-free-wallet-open-title" style={{ color: 'var(--text)' }}>Open your wallet on Mainnet</h2>
+          <p className="nw-small nw-dim" style={{ margin: '8px 0 12px' }}>
+            {selfOpenPolicy?.available
+              ? 'Open it now with a zero balance and zero network fee. No 200,000,000 NSAT deposit or separate password is required.'
+              : selfOpenPolicy?.reason || 'Checking whether free opening is available on the verified Mainnet…'}
+          </p>
+          {selfOpenPolicy?.available ? (
+            <button type="button" className="nw-send-btn" disabled={selfOpenBusy || !net.netOk}
+              onClick={onSelfOpen}>
+              {selfOpenBusy ? 'Opening…' : 'Activate wallet for free'}
+            </button>
+          ) : selfOpenPolicy?.reason ? (
+            <p role="status" className="nw-small nw-dim" style={{ margin: 0 }}>
+              The wallet will remain available to receive funds. Retry the policy check after the network is reachable.
+            </p>
+          ) : null}
+        </section>
       )}
 
       {/* Money on this device with a stale Drive copy is the one failure the
@@ -2687,8 +2989,7 @@ function SendPage({ state, gate, busy, active, balance, funded, linkedRecipients
           <span>{gate.fee ?? '…'} NSAT per operation (live from the verified ledger; exact total shown at Review)</span></div>
         {funded === false && (
           <div role="status" className="nw-small nw-send-warning">
-            This wallet has no on-chain account yet. Its first incoming deposit creates the
-            account (≥ 2× base reserve) — until that arrives, sending cannot succeed.
+            This wallet has no on-chain account yet. Activate it for free from Wallet overview before sending.
           </div>
         )}
         <div className="nw-row">
