@@ -5,7 +5,7 @@ import {
   isGatewayConfigured, isIndexerConfigured, EXPECTED_NETWORK_ID,
   verifyNetworkIdentity, getChainInfo, getAccount, getAccountHistory, getMintStatus,
   readAccountBalance, submitSignedTransaction, estimateFee, formatExactBalance, getCustodialWallet,
-  waitForConfirmation, accountEventsUrl,
+  getSponsorshipPolicy, waitForConfirmation, accountEventsUrl,
 } from '../lib/nsatClient';
 import {
   keystoreCreate, keystoreImport, keystoreUnlock, keystoreList,
@@ -52,6 +52,7 @@ import ThemeToggle from './ThemeToggle';
 import { recordDriveBackup } from '../lib/backupReminder';
 import { NSAT } from '../lib/nsatToken';
 import { confirmMessengerWalletLink, readMessengerWalletLink } from '../lib/messengerWalletLink.js';
+import { buildSelfOpenTx, selfOpenGate } from '../lib/nsatSelfOpen';
 
 // Full transactional Web Wallet rendered in the ORIGINAL DESKTOP WALLET
 // DESIGN (canonical source: nsat-core desktop/satoshicore-wallet
@@ -189,6 +190,7 @@ export default function WalletPanel() {
   const custodyGeneration = useRef(0);
   const [balance, setBalance] = useState(null);  // exact stroops string
   const [funded, setFunded] = useState(null);    // true / false / unknown
+  const [selfOpenPolicy, setSelfOpenPolicy] = useState(null);
   // Watch-only: PUBLIC addresses linked to the signed-in website account. They
   // show a balance and a receive screen on a device with no key, and can do
   // nothing else — there is no seed here, so nothing can be signed. One account
@@ -626,6 +628,33 @@ export default function WalletPanel() {
   }, []);
 
   useEffect(() => { void verifyNetwork(); }, [verifyNetwork]);
+
+  // Read the live, Mainnet-gated policy only for an unlocked address with no
+  // on-chain account. This is discovery only; opening still requires a tap.
+  useEffect(() => {
+    let alive = true;
+    setSelfOpenPolicy(null);
+    if (!active?.pubkey || funded !== false || !net?.ok || net.network !== EXPECTED_NETWORK_ID) {
+      return () => { alive = false; };
+    }
+    getSponsorshipPolicy().then((policy) => {
+      if (!alive) return;
+      const walletOpen = policy?.walletOpen || policy;
+      const gate = selfOpenGate({
+        network: net.network,
+        expectedNetwork: EXPECTED_NETWORK_ID,
+        protocolVersion: walletOpen?.protocolVersion ?? policy?.protocolVersion,
+      });
+      setSelfOpenPolicy({
+        available: gate.available && walletOpen?.selfOpenAvailable === true,
+        reason: gate.reason || (walletOpen?.selfOpenAvailable === true
+          ? null : 'Free wallet opening is not enabled by the live Mainnet policy.'),
+      });
+    }).catch(() => {
+      if (alive) setSelfOpenPolicy({ available: false, reason: 'Could not check the live Mainnet wallet-opening policy. Retry in a moment.' });
+    });
+    return () => { alive = false; };
+  }, [active?.pubkey, funded, net?.ok, net?.network]);
 
   // Ledger height for the policy-issuance figure: public, cheap, key-free, so
   // it can run every few seconds whether or not a wallet is unlocked.
@@ -1692,6 +1721,89 @@ export default function WalletPanel() {
     }
   }
 
+  async function openActiveAccount() {
+    const session = activeRef.current;
+    if (!session?.seed32 || !session.pubkey) {
+      notify('Sign in with Google to unlock your wallet before activating it.', 'err');
+      return false;
+    }
+    if (busy) return false;
+    const operationEpoch = lockEpoch.current;
+    const seed32 = session.seed32.slice();
+    pendingSeedsRef.current.add(seed32);
+    const canContinue = () => operationEpoch === lockEpoch.current && activeRef.current === session;
+    const requireActiveSession = () => {
+      if (!canContinue()) throw new Error('Wallet locked — activation cancelled before submission.');
+    };
+    setBusy(true);
+    try {
+      requireActiveSession();
+      const verified = await verifyNetworkIdentity();
+      requireActiveSession();
+      if (!verified.ok || verified.network !== EXPECTED_NETWORK_ID) {
+        throw new Error('Mainnet identity could not be verified. Nothing was signed or submitted.');
+      }
+      const policy = await getSponsorshipPolicy();
+      requireActiveSession();
+      const walletOpen = policy?.walletOpen || policy;
+      const gate = selfOpenGate({
+        network: verified.network,
+        expectedNetwork: EXPECTED_NETWORK_ID,
+        protocolVersion: walletOpen?.protocolVersion ?? policy?.protocolVersion,
+      });
+      if (!gate.available || walletOpen?.selfOpenAvailable !== true) {
+        throw new Error(gate.reason || 'Free wallet opening is not enabled by the verified Mainnet policy.');
+      }
+
+      let account;
+      try {
+        account = await getAccount(session.pubkey);
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+      requireActiveSession();
+      if (account?.status === 'ok') {
+        await refreshBalance(session.pubkey);
+        notify('This wallet already has a Mainnet account. Its balance has been refreshed.', 'ok');
+        return true;
+      }
+      if (account && !['not_found', 'missing'].includes(account.status)) {
+        throw new Error('Could not confirm whether this wallet is already open. Nothing was signed or submitted.');
+      }
+
+      const signed = await buildSelfOpenTx({ seed32, netPassphrase: EXPECTED_NETWORK_ID });
+      requireActiveSession();
+      const submitted = await submitSignedTransaction(signed.envelopeBase64);
+      if (!['PENDING', 'DUPLICATE'].includes(submitted?.status)) {
+        throw new Error(`Mainnet did not accept the wallet-opening transaction (${submitted?.status || 'unknown'}).`);
+      }
+      notify('Free wallet opening submitted. Waiting for Mainnet to confirm it…', 'warn');
+      const verdict = await waitForConfirmation(signed.txHashHex, {
+        submittedAt: Math.floor(Date.now() / 1000),
+        timeoutMs: 90_000,
+      });
+      if (verdict.status === 'confirmed') {
+        await refreshBalance(session.pubkey);
+        notify(`Wallet opened for free on Mainnet at ledger ${verdict.ledger}.`, 'ok');
+        void verifyNetwork();
+        return true;
+      }
+      if (verdict.status === 'failed') {
+        notify(`Mainnet included the opening transaction but rejected it (${verdict.result_code || 'unknown result'}). No fee was charged.`, 'err');
+        return false;
+      }
+      notify(`Opening is not confirmed yet. Check again using transaction ${signed.txHashHex}.`, 'warn');
+      return false;
+    } catch (error) {
+      notify(String(error?.message || 'Could not open the wallet for free. Retry after checking the network.'), 'err');
+      return false;
+    } finally {
+      zeroSeed(seed32);
+      pendingSeedsRef.current.delete(seed32);
+      setBusy(false);
+    }
+  }
+
   // Chat payments require a fresh local approval on every transfer. A Google
   // session only selects the account; it never supplies signing authority.
   async function sendCoinsFromChat(
@@ -1999,6 +2111,7 @@ export default function WalletPanel() {
           {page === 'overview' && !(watchAddress && !active && wallets.length === 0) && (
             <OverviewPage active={active} wallets={wallets} balance={balance} funded={funded}
               walletChainStates={overviewWalletStates} baseReserve={reserve}
+              selfOpenPolicy={selfOpenPolicy} selfOpenBusy={busy} onSelfOpen={openActiveAccount}
               bus={{ busy, doCreate, doImport, newName, setNewName, newPass, setNewPass,
                 importSeed, setImportSeed, accountEmail }}
               net={{ net, netOk, ledger: liveLedger ?? ledger, fee, reserve }}
@@ -2506,7 +2619,7 @@ function WatchOnlyHome({ address, addresses = [], balance, funded, onSelect, onR
 }
 
 /* ------------------------- On-chain wallet status ----------------------- */
-function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' }) {
+function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '', selfOpenAvailable = false }) {
   if (!wallets?.length) return null;
   const reserveKnown = Number.isSafeInteger(baseReserve) && baseReserve > 0;
   const minimum = reserveKnown ? (BigInt(baseReserve) * 2n).toString() : null;
@@ -2543,7 +2656,9 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
                 </span>
                 {notCreated && (
                   <span className="nw-small nw-chain-minimum">
-                    {minimum
+                    {selfOpenAvailable && wallet.name === activeName
+                      ? 'This active wallet can open its Mainnet account with zero balance and zero fee.'
+                      : minimum
                       ? `Needs at least ${fmtGroup(minimum)} NSAT in its first deposit (2× live base reserve).`
                       : 'Minimum first deposit unavailable — waiting for the live base reserve.'}
                   </span>
@@ -2555,7 +2670,9 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
       </ul>
       {missing.length > 0 && (
         <p className="nw-small nw-dim" style={{ margin: '10px 0 0' }}>
-          Until a wallet receives its minimum first deposit, it has no account on-chain and cannot send.
+          {selfOpenAvailable
+            ? 'Open the active wallet for free before sending. Other wallets need to be opened from their own unlocked session.'
+            : 'Until a wallet receives its minimum first deposit, it has no account on-chain and cannot send.'}
         </p>
       )}
     </section>
@@ -2563,7 +2680,7 @@ function WalletChainStatus({ wallets, states = {}, baseReserve, activeName = '' 
 }
 
 /* --------------------------------- Overview ------------------------------ */
-function OverviewPage({ active, wallets, balance, funded, walletChainStates, baseReserve, bus, net, profileId, notify, onSend, onReceive, onActivity, onManage }) {
+function OverviewPage({ active, wallets, balance, funded, walletChainStates, baseReserve, selfOpenPolicy, selfOpenBusy, onSelfOpen, bus, net, profileId, notify, onSend, onReceive, onActivity, onManage }) {
   // First run is one decision, not two competing forms: a phone wallet offers
   // Create or Import as a segmented control, then shows the chosen form.
   const [mode, setMode] = useState('create');
@@ -2695,7 +2812,29 @@ function OverviewPage({ active, wallets, balance, funded, walletChainStates, bas
       </section>
 
       {wallets.length > 0 && (
-        <WalletChainStatus wallets={wallets} states={walletChainStates} baseReserve={baseReserve} activeName={active.name} />
+        <WalletChainStatus wallets={wallets} states={walletChainStates} baseReserve={baseReserve}
+          activeName={active.name} selfOpenAvailable={selfOpenPolicy?.available === true} />
+      )}
+
+      {funded === false && (
+        <section className="nw-card nw-free-wallet-open" aria-labelledby="nw-free-wallet-open-title">
+          <h2 id="nw-free-wallet-open-title" style={{ color: 'var(--text)' }}>Open your wallet on Mainnet</h2>
+          <p className="nw-small nw-dim" style={{ margin: '8px 0 12px' }}>
+            {selfOpenPolicy?.available
+              ? 'Open it now with a zero balance and zero network fee. No 200,000,000 NSAT deposit or separate password is required.'
+              : selfOpenPolicy?.reason || 'Checking whether free opening is available on the verified Mainnet…'}
+          </p>
+          {selfOpenPolicy?.available ? (
+            <button type="button" className="nw-send-btn" disabled={selfOpenBusy || !net.netOk}
+              onClick={onSelfOpen}>
+              {selfOpenBusy ? 'Opening…' : 'Activate wallet for free'}
+            </button>
+          ) : selfOpenPolicy?.reason ? (
+            <p role="status" className="nw-small nw-dim" style={{ margin: 0 }}>
+              The wallet will remain available to receive funds. Retry the policy check after the network is reachable.
+            </p>
+          ) : null}
+        </section>
       )}
 
       {/* Money on this device with a stale Drive copy is the one failure the
@@ -2850,8 +2989,7 @@ function SendPage({ state, gate, busy, active, balance, funded, linkedRecipients
           <span>{gate.fee ?? '…'} NSAT per operation (live from the verified ledger; exact total shown at Review)</span></div>
         {funded === false && (
           <div role="status" className="nw-small nw-send-warning">
-            This wallet has no on-chain account yet. Its first incoming deposit creates the
-            account (≥ 2× base reserve) — until that arrives, sending cannot succeed.
+            This wallet has no on-chain account yet. Activate it for free from Wallet overview before sending.
           </div>
         )}
         <div className="nw-row">

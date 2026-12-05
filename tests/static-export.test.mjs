@@ -252,6 +252,10 @@ test('Google custody disclosures, setup UI, and targeted CSP ship in the static 
   assert.match(clientBundles, /Unlock with this device/);
   assert.match(clientBundles, /Watch only/);
   assert.match(clientBundles, /to be unlocked with Google or its existing device key/);
+  assert.match(clientBundles, /Activate wallet for free/);
+  assert.match(clientBundles, /Open it now with a zero balance and zero network fee/);
+  assert.match(clientBundles, /No 200,000,000 NSAT deposit or separate password is required/);
+  assert.match(clientBundles, /Free wallet opening submitted/);
 
   const home = readFileSync(join(OUT, 'index.html'), 'utf8');
   const csp = home.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1]
