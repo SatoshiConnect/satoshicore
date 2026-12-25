@@ -8,7 +8,7 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1c20; color: #e8eaee;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
   #bg { position: fixed; inset: 0; background: radial-gradient(120% 95% at 50% 38%, #5b626b 0%, #3b4047 50%, #1f2226 100%); }
-  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
   header { position: fixed; top: 56px; left: 26px; pointer-events: none; z-index: 2; }
   header h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: 0.2px; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
   header p { margin: 4px 0 0; font-size: 12px; color: #b3bac4; max-width: 260px; line-height: 1.45; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
@@ -65,16 +65,15 @@
     header p, #hint, #note, #bar { display:none; }
     #stats { top: max(12px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); font-size: 10px; }
     #touch-controls { position:fixed; inset:0; z-index:4; display:block; pointer-events:none; }
-    #touch-pad { position:absolute; left:max(14px, env(safe-area-inset-left)); bottom:max(14px, env(safe-area-inset-bottom)); display:grid; grid-template-columns:repeat(3,54px); grid-template-rows:repeat(2,54px); gap:5px; pointer-events:auto; }
-    #touch-pad button, #touch-actions button { appearance:none; border:1px solid rgba(255,255,255,.24); border-radius:16px; background:rgba(18,22,28,.72); color:#fff; font:700 17px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
-    #touch-pad button:active, #touch-pad button.held, #touch-actions button:active { background:rgba(56,133,211,.78); }
-    #touch-pad [data-game-key="KeyW"] { grid-column:2; grid-row:1; }
-    #touch-pad [data-game-key="KeyA"] { grid-column:1; grid-row:2; }
-    #touch-pad [data-game-key="KeyS"] { grid-column:2; grid-row:2; }
-    #touch-pad [data-game-key="KeyD"] { grid-column:3; grid-row:2; }
+    #touch-pad { position:absolute; left:max(18px, env(safe-area-inset-left)); bottom:max(18px, env(safe-area-inset-bottom)); width:142px; height:142px; border-radius:50%; border:1px solid rgba(255,255,255,.23); background:radial-gradient(circle,rgba(32,38,47,.48) 0 35%,rgba(18,22,28,.64) 36% 100%); box-shadow:0 7px 24px #0006,inset 0 0 18px #fff1; pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none; }
+    #touch-pad::after { content:""; position:absolute; inset:18%; border:1px solid rgba(255,255,255,.12); border-radius:50%; pointer-events:none; }
+    #stick-knob { position:absolute; z-index:1; left:50%; top:50%; width:62px; height:62px; border-radius:50%; transform:translate(-50%,-50%) translate(var(--stick-x,0px),var(--stick-y,0px)); border:1px solid rgba(255,255,255,.42); background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.35),rgba(45,57,71,.8) 70%); box-shadow:0 4px 16px #0008; pointer-events:none; }
+    #touch-actions button { appearance:none; border:1px solid rgba(255,255,255,.24); border-radius:16px; background:rgba(18,22,28,.72); color:#fff; font:700 17px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
+    #touch-actions button:active, #touch-actions button.on { background:rgba(56,133,211,.78); }
     #touch-actions { position:absolute; right:max(14px, env(safe-area-inset-right)); bottom:max(14px, env(safe-area-inset-bottom)); display:flex; align-items:flex-end; gap:7px; pointer-events:auto; }
     #touch-actions button { min-width:64px; min-height:58px; padding:0 11px; font-size:13px; }
     #touch-actions [data-motion="jump"] { min-width:76px; min-height:72px; border-radius:22px; background:rgba(25,112,202,.82); }
+    #camera-hint { position:fixed; right:max(20px,env(safe-area-inset-right)); top:50%; transform:translateY(-50%); padding:7px 10px; border-radius:999px; color:#fff9; background:#12161d55; border:1px solid #ffffff22; font:600 10px/1.2 system-ui,sans-serif; pointer-events:none; }
     #anim-badge { top:max(12px, env(safe-area-inset-top)); font-size:10px; padding:5px 10px; }
   }
   @media (max-width: 900px) and (orientation: portrait) {
@@ -128,11 +127,8 @@
 <div id="loading">Loading model…</div>
 <div id="err"></div>
 <div id="touch-controls" aria-label="Game controls">
-  <div id="touch-pad" aria-label="เดินและหันทิศ">
-    <button type="button" data-game-key="KeyW" aria-label="เดินไปข้างหน้า">▲</button>
-    <button type="button" data-game-key="KeyA" aria-label="หันซ้าย">◀</button>
-    <button type="button" data-game-key="KeyS" aria-label="ถอยหลัง">▼</button>
-    <button type="button" data-game-key="KeyD" aria-label="หันขวา">▶</button>
+  <div id="touch-pad" role="application" aria-label="จอยสติ๊กเดินและหันทิศ">
+    <span id="stick-knob" aria-hidden="true"></span>
   </div>
   <div id="touch-actions" aria-label="ท่าทาง">
     <button type="button" data-motion="walk" aria-label="เดิน">เดิน</button>
@@ -141,9 +137,10 @@
     <button type="button" data-motion="flip" aria-label="ตีลังกา">ตีลังกา</button>
     <button type="button" data-motion="stop" aria-label="หยุด">หยุด</button>
   </div>
+  <div id="camera-hint">ลากจอฝั่งขวาเพื่อหมุนมุมมอง</div>
 </div>
 <div id="rotate-screen"><div class="rotate-icon" aria-hidden="true">▯</div><div>หมุนโทรศัพท์เป็นแนวนอน<br>เพื่อเล่น CHAPPIE</div><button type="button" id="rotate-button">เริ่มเล่น</button></div>
-<script src="./game-controls.js?v=5"></script>
+<script src="./game-controls.js?v=6"></script>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
