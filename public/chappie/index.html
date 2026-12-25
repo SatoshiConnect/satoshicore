@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CHAPPIE — mobile game viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1c20; color: #e8eaee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  #bg { position: fixed; inset: 0; background: radial-gradient(120% 95% at 50% 38%, #5b626b 0%, #3b4047 50%, #1f2226 100%); }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  header { position: fixed; top: 56px; left: 26px; pointer-events: none; z-index: 2; }
+  header h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: 0.2px; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+  header p { margin: 4px 0 0; font-size: 12px; color: #b3bac4; max-width: 260px; line-height: 1.45; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+  #stats { position: fixed; top: 56px; right: 26px; text-align: right; font-size: 12px; color: #c0c7d0; line-height: 1.65; pointer-events: none; z-index: 2; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+  #stats b { color: #f3f5f8; font-weight: 600; }
+  #bar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+    max-width: calc(100vw - 24px); padding: 6px; border-radius: 12px; background: rgba(18, 20, 24, 0.76); border: 1px solid rgba(255,255,255,0.09);
+    backdrop-filter: blur(10px); }
+  #bar .sep { align-self: stretch; width: 1px; margin: 2px 2px; background: rgba(255,255,255,0.14); }
+  #bar button { appearance: none; border: 0; background: transparent; color: #cdd3dc; font-size: 12px; font-weight: 500;
+    padding: 7px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  #bar button:hover { background: rgba(255,255,255,0.09); color: #fff; }
+  #bar button.on { background: #e8ecf2; color: #16181b; }
+  #bar button[data-motion] { border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.045); }
+  #bar button[data-motion]:hover { background: rgba(255,255,255,0.13); }
+  #bar button[data-motion].on { background: rgba(80,170,255,0.30); color: #fff; border-color: rgba(100,185,255,0.65); }
+  #hint { position: fixed; left: 26px; bottom: 84px; font-size: 11px; color: #a4adb8; pointer-events: none; z-index: 2; max-width: 46vw; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+  #note { position: fixed; right: 26px; bottom: 84px; font-size: 11px; color: #a4adb8; text-align: right; pointer-events: none; z-index: 2; max-width: 300px; line-height: 1.5; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+  #anim-badge { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: none;
+    padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.2px;
+    background: rgba(18, 20, 24, 0.82); color: #ffd479; border: 1px solid rgba(255, 212, 121, 0.5);
+    z-index: 6; pointer-events: none; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
+  #anim-badge.on { display: block; }
+  #anim-badge.walking { color: #eaffd9; background: rgba(38, 84, 26, 0.9); border-color: rgba(150, 230, 110, 0.8); }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #b5bcc7;
+    background: rgba(18,20,24,0.55); transition: opacity 0.25s; z-index: 5; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #err { position: fixed; top: 80px; left: 26px; right: 26px; padding: 10px 12px; background: rgba(120, 24, 24, 0.9); color: #fff;
+    font: 12px/1.5 ui-monospace, Menlo, monospace; border-radius: 8px; z-index: 9; white-space: pre-wrap; display: none; }
+  @media (max-width: 1000px) {
+    header { left: 20px; top: 50px; }
+    header h1 { font-size: 18px; }
+    header p { font-size: 11.5px; max-width: 230px; }
+    #stats { top: 50px; right: 20px; font-size: 11.5px; line-height: 1.6; }
+    #hint { left: 20px; bottom: 76px; font-size: 10.5px; }
+    #note { right: 20px; bottom: 76px; font-size: 10.5px; max-width: 44vw; }
+    #bar { bottom: 14px; }
+    #bar button { padding: 6px 10px; font-size: 11.5px; }
+  }
+  @media (max-width: 560px) {
+    header { top: 46px; }
+    header p { max-width: 190px; }
+    #stats { top: 132px; left: 20px; right: auto; text-align: left; font-size: 10.5px; line-height: 1.55; }
+    #hint { bottom: 66px; font-size: 10px; max-width: 44vw; }
+    #note { bottom: 66px; font-size: 10px; max-width: 46vw; }
+    #bar { bottom: 8px; gap: 2px; padding: 4px; }
+    #bar button { padding: 6px 7px; font-size: 10.5px; }
+  }
+  #rotate-screen { display:none; }
+  #touch-controls { display:none; }
+  @media (max-width: 900px) and (max-height: 600px) and (orientation: landscape) {
+    header { top: max(12px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+    header h1 { font-size: 16px; }
+    header p, #hint, #note, #bar { display:none; }
+    #stats { top: max(12px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); font-size: 10px; }
+    #touch-controls { position:fixed; inset:0; z-index:4; display:block; pointer-events:none; }
+    #touch-pad { position:absolute; left:max(14px, env(safe-area-inset-left)); bottom:max(14px, env(safe-area-inset-bottom)); display:grid; grid-template-columns:repeat(3,54px); grid-template-rows:repeat(2,54px); gap:5px; pointer-events:auto; }
+    #touch-pad button, #touch-actions button { appearance:none; border:1px solid rgba(255,255,255,.24); border-radius:16px; background:rgba(18,22,28,.72); color:#fff; font:700 17px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
+    #touch-pad button:active, #touch-pad button.held, #touch-actions button:active { background:rgba(56,133,211,.78); }
+    #touch-pad [data-game-key="KeyW"] { grid-column:2; grid-row:1; }
+    #touch-pad [data-game-key="KeyA"] { grid-column:1; grid-row:2; }
+    #touch-pad [data-game-key="KeyS"] { grid-column:2; grid-row:2; }
+    #touch-pad [data-game-key="KeyD"] { grid-column:3; grid-row:2; }
+    #touch-actions { position:absolute; right:max(14px, env(safe-area-inset-right)); bottom:max(14px, env(safe-area-inset-bottom)); display:flex; align-items:flex-end; gap:7px; pointer-events:auto; }
+    #touch-actions button { min-width:64px; min-height:58px; padding:0 11px; font-size:13px; }
+    #touch-actions [data-motion="jump"] { min-width:76px; min-height:72px; border-radius:22px; background:rgba(25,112,202,.82); }
+    #anim-badge { top:max(12px, env(safe-area-inset-top)); font-size:10px; padding:5px 10px; }
+  }
+  @media (max-width: 900px) and (orientation: portrait) {
+    #rotate-screen { position:fixed; inset:0; z-index:20; display:grid; place-content:center; justify-items:center; gap:16px; padding:28px; text-align:center; background:rgba(12,15,20,.96); color:#fff; font:600 19px/1.5 system-ui,sans-serif; }
+    #rotate-screen .rotate-icon { font-size:50px; transform:rotate(90deg); }
+    #rotate-screen button { border:0; border-radius:12px; padding:13px 18px; background:#2387df; color:#fff; font:700 16px system-ui,sans-serif; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./build/three.module.js",
+    "three/addons/": "./jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="bg"></div>
+<canvas id="c"></canvas>
+<div id="anim-badge">Manual walk: animation (kinematic), not physics</div>
+<header>
+  <h1>ChappieHD.blend</h1>
+  <p>from chappie-blender-rig-free.zip &middot; GLB with textures, rig and pose</p>
+</header>
+<div id="stats"></div>
+<div id="bar">
+  <button data-view="3q" class="on">3/4</button>
+  <button data-view="front">Front</button>
+  <button data-view="side">Side</button>
+  <button data-view="back">Back</button>
+  <button data-view="top">Top</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button data-pose="neutral" title="Standard pose: rest stance (neutral)">Stand</button>
+  <button data-pose="guard" title="Standard pose: alert guard stance">Guard</button>
+  <button data-pose="look_left" title="Standard pose: head and neck turned left">Look L</button>
+  <button data-pose="wave_ready" title="Standard pose: right arm raised (wave)">Wave</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button data-motion="walk" title="Play stable kinematic walking animation (W/S also work in Manual mode)">Walk</button>
+  <button data-motion="run" title="Play stable kinematic running animation (hold Shift+W in Manual mode)">Run</button>
+  <button data-motion="jump" title="Play a kinematic jump animation (Space in Manual mode)">Jump</button>
+  <button data-motion="flip" title="Play a kinematic somersault animation (F in Manual mode)">Flip</button>
+  <button data-motion="stop" title="Stop the viewer motion animation">Stop</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button id="rig">Rig</button>
+  <button id="fan" class="on">Fan</button>
+  <button id="spin">Spin</button>
+</div>
+<div id="hint">Drag to rotate &middot; Scroll to zoom &middot; Right-drag to pan<br>Manual: <b>W/S</b> walk &middot; <b>Shift+W</b> run &middot; <b>Space</b> jump &middot; <b>F</b> flip</div>
+<div id="note">Pose baked from the IK rig. 4 texture links were missing in the ZIP and were rebuilt from the remaining maps.</div>
+<div id="loading">Loading model…</div>
+<div id="err"></div>
+<div id="touch-controls" aria-label="Game controls">
+  <div id="touch-pad" aria-label="เดินและหันทิศ">
+    <button type="button" data-game-key="KeyW" aria-label="เดินไปข้างหน้า">▲</button>
+    <button type="button" data-game-key="KeyA" aria-label="หันซ้าย">◀</button>
+    <button type="button" data-game-key="KeyS" aria-label="ถอยหลัง">▼</button>
+    <button type="button" data-game-key="KeyD" aria-label="หันขวา">▶</button>
+  </div>
+  <div id="touch-actions" aria-label="ท่าทาง">
+    <button type="button" data-motion="run" aria-label="วิ่ง">วิ่ง</button>
+    <button type="button" data-motion="jump" aria-label="กระโดด">กระโดด</button>
+    <button type="button" data-motion="flip" aria-label="ตีลังกา">ตีลังกา</button>
+    <button type="button" data-motion="stop" aria-label="หยุด">หยุด</button>
+  </div>
+</div>
+<div id="rotate-screen"><div class="rotate-icon" aria-hidden="true">▯</div><div>หมุนโทรศัพท์เป็นแนวนอน<br>เพื่อเล่น CHAPPIE</div><button type="button" id="rotate-button">เริ่มเล่น</button></div>
+<script src="./game-controls.js?v=4"></script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const $ = (s) => document.querySelector(s);
+const showErr = (msg) => { const e = $('#err'); e.style.display = 'block'; e.textContent += msg + '\n'; };
+window.addEventListener('error', (ev) => showErr('Error: ' + (ev.message || ev.error)));
+window.addEventListener('unhandledrejection', (ev) => showErr('Rejection: ' + (ev.reason && ev.reason.message ? ev.reason.message : ev.reason)));
+
+const canvas = $('#c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(33, 1, 0.03, 120);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.minDistance = 0.4;
+controls.maxDistance = 25;
+controls.autoRotateSpeed = 1.6;
+
+// environment for PBR reflections + studio-style lights
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+scene.environment = envTex;
+pmrem.dispose();
+
+scene.add(new THREE.HemisphereLight(0xdfe6f0, 0x26282c, 0.35));
+const key = new THREE.DirectionalLight(0xfff1de, 2.4);
+key.position.set(-3.2, 6.2, 4.8);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xcfe0ff, 0.95);
+fill.position.set(5.0, 3.0, 3.4);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffffff, 1.7);
+rim.position.set(1.2, 4.5, -5.5);
+scene.add(rim);
+const under = new THREE.DirectionalLight(0x9aa6b8, 0.3);
+under.position.set(0, -3, 2);
+scene.add(under);
+
+// green grass ground: tiled canvas texture, flat at y = 0 so it matches the physics floor
+function makeGrassTexture() {
+  const S = 512;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  // base soil/green gradient
+  const base = g.createLinearGradient(0, 0, 0, S);
+  base.addColorStop(0, '#3f7a2e');
+  base.addColorStop(0.5, '#4a8a35');
+  base.addColorStop(1, '#3d762c');
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+  // random dark/bright patches (wrap-around so the tile repeats seamlessly)
+  const rnd = (() => { let s = 1337; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; })();
+  const blit = (fn, x, y, r) => {
+    for (const dx of [0, -S, S]) for (const dy of [0, -S, S]) {
+      if (x + dx + r < 0 || x + dx - r > S || y + dy + r < 0 || y + dy - r > S) continue;
+      fn(x + dx, y + dy);
+    }
+  };
+  for (let i = 0; i < 90; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 30 + rnd() * 70;
+    const dark = rnd() < 0.5;
+    blit((px, py) => {
+      const rg = g.createRadialGradient(px, py, 0, px, py, r);
+      rg.addColorStop(0, dark ? 'rgba(24,58,18,0.28)' : 'rgba(126,178,72,0.22)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill();
+    }, x, y, r);
+  }
+  // grass blades: short tapered strokes in mixed greens, with wrap-around
+  const greens = ['#2c6420', '#377526', '#42842d', '#4d9235', '#3a7a28', '#28601e', '#57993c'];
+  for (let i = 0; i < 9000; i++) {
+    const x = rnd() * S, y = rnd() * S;
+    const len = 5 + rnd() * 11;
+    const lean = (rnd() - 0.5) * 5;
+    const w = 1 + rnd() * 1.3;
+    const col = greens[(rnd() * greens.length) | 0];
+    blit((px, py) => {
+      g.strokeStyle = col;
+      g.globalAlpha = 0.5 + rnd() * 0.35;
+      g.lineWidth = w;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(px, py);
+      g.quadraticCurveTo(px + lean * 0.4, py - len * 0.6, px + lean, py - len);
+      g.stroke();
+    }, x, y, len + 4);
+  }
+  g.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(45, 45);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+const grassTex = makeGrassTexture();
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(90, 90),
+  new THREE.MeshStandardMaterial({
+    map: grassTex,
+    bumpMap: grassTex,
+    bumpScale: 0.008,
+    roughness: 0.96,
+    metalness: 0.0,
+  })
+);
+ground.name = 'grass-ground';
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = 0;
+scene.add(ground);
+// fade the far ground into the background tone
+scene.fog = new THREE.Fog(0x3b4047, 11, 30);
+
+// soft contact shadow blob
+{
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(128, 128, 8, 128, 128, 128);
+  grd.addColorStop(0, 'rgba(0,0,0,0.60)'); grd.addColorStop(0.55, 'rgba(0,0,0,0.28)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(cv);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.0),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+  blob.name = 'contact-shadow';
+  blob.rotation.x = -Math.PI / 2;
+  blob.position.set(0, 0.002, 0.02);
+  scene.add(blob);
+}
+
+let model = null, mixer = null, action = null, clip = null, skeleton = null;
+let box = null, center = new THREE.Vector3(), size = new THREE.Vector3(), radius = 1, ready = false;
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+// front of this model is +Z
+const VIEWS = {
+  '3q':    new THREE.Vector3(0.62, 0.22, 1.0),
+  'front': new THREE.Vector3(0.0, 0.10, 1.0),
+  'side':  new THREE.Vector3(1.0, 0.10, 0.0),
+  'back':  new THREE.Vector3(0.0, 0.10, -1.0),
+  'top':   new THREE.Vector3(0.0, 1.0, 0.05),
+};
+
+function setView(name) {
+  const dir = (VIEWS[name] || VIEWS['3q']).clone().normalize();
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.17;
+  camera.position.copy(center).addScaledVector(dir, dist);
+  camera.near = Math.max(0.02, dist / 150);
+  camera.far = dist * 14;
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.update();
+  document.querySelectorAll('#bar button[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+}
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+new GLTFLoader().load('./chappie_hd.glb', (gltf) => {
+  model = gltf.scene;
+  scene.add(model);
+
+  // animation: one clip — holds the IK pose and spins the chest fan
+  mixer = new THREE.AnimationMixer(model);
+  clip = gltf.animations[0] || null;
+  if (clip) {
+    action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.play();
+    mixer.setTime(0);
+  }
+  model.updateMatrixWorld(true);
+
+  box = new THREE.Box3().setFromObject(model);
+  box.getCenter(center);
+  box.getSize(size);
+  radius = Math.max(size.x, size.y, size.z) * 0.5;
+
+  // materials: anisotropy + env reflections
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = true;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    list.forEach((m) => {
+      m.envMapIntensity = 0.85;
+      for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap']) {
+        if (m[k]) { m[k].anisotropy = maxAniso; m[k].needsUpdate = true; }
+      }
+      if (m.transparent) { m.depthWrite = false; m.side = THREE.DoubleSide; }
+      m.needsUpdate = true;
+    });
+  });
+
+  // skeleton overlay (off by default)
+  skeleton = new THREE.SkeletonHelper(model);
+  skeleton.visible = false;
+  skeleton.material.depthTest = false;
+  skeleton.material.transparent = true;
+  skeleton.material.opacity = 0.9;
+  skeleton.material.color.set(0x74e6ff);
+  skeleton.renderOrder = 20;
+  scene.add(skeleton);
+
+  // stats from the GLB JSON
+  const gj = gltf.parser.json;
+  let tris = 0, verts = 0;
+  for (const m of gj.meshes) for (const p of m.primitives) {
+    if (p.indices !== undefined) tris += gj.accessors[p.indices].count / 3;
+    verts += gj.accessors[p.attributes.POSITION].count;
+  }
+  const matSet = new Set(gj.materials.map((m) => m.name));
+  const joints = gj.skins && gj.skins[0] ? gj.skins[0].joints.length : 0;
+  const dur = clip ? clip.duration : 0;
+  $('#stats').innerHTML =
+    `<b>${gj.meshes.length}</b> meshes &middot; <b>${Math.round(tris).toLocaleString('en-US')}</b> triangles<br>` +
+    `<b>${joints}</b> bones &middot; <b>${matSet.size}</b> materials &middot; <b>${gj.images.length}</b> textures<br>` +
+    `clip <b>${clip ? clip.name : '—'}</b> &middot; ${dur.toFixed(2)} s<br>` +
+    `size <b>${size.x.toFixed(2)} &times; ${size.y.toFixed(2)} &times; ${size.z.toFixed(2)} m</b>`;
+  window.__viewer = {
+    ready: true, meshes: gj.meshes.length, tris: Math.round(tris), verts, materials: [...matSet], images: gj.images.length,
+    joints, clip: clip ? { name: clip.name, duration: dur, tracks: clip.tracks.length } : null,
+    size: { x: size.x, y: size.y, z: size.z }, box: { min: box.min.toArray(), max: box.max.toArray() },
+    setView, camera, controls, model, mixer, action, skeleton, renderer, scene,
+  };
+  ready = true;
+    window.__chappieGameReady && window.__chappieGameReady();
+  setView('3q');
+  $('#loading').classList.add('done');
+}, (ev) => {
+  if (ev.total) $('#loading').textContent = `Loading model… ${Math.round(ev.loaded / ev.total * 100)}%`;
+}, (err) => {
+  showErr('GLB load failed: ' + (err && err.message ? err.message : err));
+  $('#loading').textContent = 'Load failed';
+});
+
+document.querySelectorAll('#bar button[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+document.querySelectorAll('#bar button[data-motion="jump"], #bar button[data-motion="flip"]').forEach((b) => b.addEventListener('click', () => {
+  if (window.__chappieGameAction) window.__chappieGameAction(b.dataset.motion);
+}));
+$('#spin').addEventListener('click', (e) => { controls.autoRotate = !controls.autoRotate; e.currentTarget.classList.toggle('on', controls.autoRotate); });
+$('#rig').addEventListener('click', (e) => {
+  if (!skeleton) return;
+  skeleton.visible = !skeleton.visible;
+  e.currentTarget.classList.toggle('on', skeleton.visible);
+});
+$('#fan').addEventListener('click', (e) => {
+  if (!action) return;
+  action.paused = !action.paused;
+  e.currentTarget.classList.toggle('on', !action.paused);
+});
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = clock.getDelta();
+  if (ready) {
+    if (mixer) mixer.update(dt);
+    controls.update(dt);
+    if (window.__chappieGameTick) window.__chappieGameTick(dt);
+  }
+  renderer.render(scene, camera);
+}
+tick();
+</script>
+</body>
+</html>
