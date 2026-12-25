@@ -45,10 +45,10 @@
     const r = Math.PI / 180;
     const hip = p.hip || 0, knee = p.knee || 0;
     for (const s of sides) {
-      setJoint('Upperleg.3.' + s, hip, 0, 0);
-      setJoint('Knee.1.' + s, knee, 0, 0);
-      setJoint('Ankle.3.' + s, -(hip + knee), 0, 0);
-      setJoint('UpperArm.2.' + s, 0, 0, s === 'L' ? -(p.arms || 0) : (p.wave || p.arms || 0));
+      setJoint('Upperleg3' + s, hip, 0, 0);
+      setJoint('Knee1' + s, knee, 0, 0);
+      setJoint('Lowerleg2' + s, 0, 0, 0);
+      setJoint('UpperArm2' + s, 0, 0, s === 'L' ? -(p.arms || 0) : (p.wave || p.arms || 0));
     }
     setJoint('Head', 0, p.head || 0, 0);
     void r;
@@ -95,25 +95,25 @@
     const speed = state.crouched ? .75 : running ? 3.0 : 1.3;
     // The skinned leg has its visible shin on Lowerleg.2. The similarly named
     // Lowerleg.1 / Ankle.3 chain is an IK helper and does not drive the mesh.
-    const strideLength = state.crouched ? 0.95 : running ? 1.75 : 1.15;
+    const strideLength = state.crouched ? 0.95 : running ? 1.75 : 0.95;
     if (walking) state.phase += dt * (speed * analogStride / strideLength) * Math.PI * 2;
     if (turn) state.yaw += turn * dt * 1.65;
     const p = poseAngles();
     if (walking) {
-      const amp = state.crouched ? .30 : running ? .82 : .62, dir = back ? -1 : 1;
+      const amp = state.crouched ? .30 : running ? 1.00 : .76, dir = back ? -1 : 1;
       for (const [s, phase] of [['L', state.phase], ['R', state.phase + Math.PI]]) {
         // With +Z as forward, negative hip X puts the foot forward. Keep the
         // knee straight during stance and flex it only while that leg swings.
         const h = -dir * amp * Math.cos(phase);
-        const swingLift = Math.pow(Math.max(0, -Math.sin(phase)), 1.35);
-        const k = state.crouched ? .48 + .42 * swingLift : (running ? 1.18 : .92) * swingLift;
-        setJoint('Upperleg.3.' + s, h, 0, 0);
-        setJoint('Knee.1.' + s, k, 0, 0);
-        // Lowerleg.2 is the weighted shin in the GLB. Counter the parent
-        // rotations here so this visible shin and boot swing as one leg.
-        setJoint('Lowerleg.2.' + s, -(h + k), 0, 0);
+        const swingLift = Math.pow(Math.max(0, -Math.sin(phase)), .8);
+        const k = state.crouched ? .48 + .42 * swingLift : (running ? 1.35 : 1.08) * swingLift;
+        setJoint('Upperleg3' + s, h, 0, 0);
+        setJoint('Knee1' + s, k, 0, 0);
+        // Lowerleg2 is the weighted shin and parents the rigid boot parts.
+        // Keep the boot on its authored ankle transform during the leg swing.
+        setJoint('Lowerleg2' + s, 0, 0, 0);
         const arm = (running ? .55 : .40) * Math.sin(phase);
-        setJoint('UpperArm.2.' + s, 0, 0, s === 'L' ? arm : -arm);
+        setJoint('UpperArm2' + s, 0, 0, s === 'L' ? arm : -arm);
       }
       const Q = model.quaternion.constructor;
       model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
