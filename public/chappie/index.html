@@ -71,10 +71,19 @@
     #touch-actions button { appearance:none; border:1px solid rgba(255,255,255,.24); border-radius:16px; background:rgba(18,22,28,.72); color:#fff; font:700 17px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
     #touch-actions button:active, #touch-actions button.on { background:rgba(56,133,211,.78); }
     #touch-actions { position:absolute; right:max(14px, env(safe-area-inset-right)); bottom:max(14px, env(safe-area-inset-bottom)); display:flex; align-items:flex-end; gap:7px; pointer-events:auto; }
-    #touch-actions button { min-width:64px; min-height:58px; padding:0 11px; font-size:13px; }
+    #touch-actions button { min-width:60px; min-height:54px; padding:0 9px; font-size:12px; }
     #touch-actions [data-motion="jump"] { min-width:76px; min-height:72px; border-radius:22px; background:rgba(25,112,202,.82); }
+    #touch-actions [data-camera="zoom"] { min-width:52px; min-height:48px; border-radius:50%; }
     #camera-hint { position:fixed; right:max(20px,env(safe-area-inset-right)); top:50%; transform:translateY(-50%); padding:7px 10px; border-radius:999px; color:#fff9; background:#12161d55; border:1px solid #ffffff22; font:600 10px/1.2 system-ui,sans-serif; pointer-events:none; }
     #anim-badge { top:max(12px, env(safe-area-inset-top)); font-size:10px; padding:5px 10px; }
+  }
+  @media (max-width: 700px) and (max-height: 600px) and (orientation: landscape) {
+    #touch-actions { gap:4px; }
+    #touch-actions button { min-width:48px; min-height:48px; padding:0 6px; font-size:11px; }
+    #touch-actions [data-motion="jump"] { min-width:58px; min-height:58px; border-radius:19px; }
+    #touch-actions [data-camera="zoom"] { min-width:42px; min-height:42px; }
+    #touch-pad { width:128px; height:128px; }
+    #stick-knob { width:56px; height:56px; }
   }
   @media (max-width: 900px) and (orientation: portrait) {
     #rotate-screen { position:fixed; inset:0; z-index:20; display:grid; place-content:center; justify-items:center; gap:16px; padding:28px; text-align:center; background:rgba(12,15,20,.96); color:#fff; font:600 19px/1.5 system-ui,sans-serif; }
@@ -134,13 +143,16 @@
     <button type="button" data-motion="walk" aria-label="เดิน">เดิน</button>
     <button type="button" data-motion="run" aria-label="วิ่ง">วิ่ง</button>
     <button type="button" data-motion="jump" aria-label="กระโดด">กระโดด</button>
+    <button type="button" data-motion="crouch" aria-label="หมอบ">หมอบ</button>
     <button type="button" data-motion="flip" aria-label="ตีลังกา">ตีลังกา</button>
+    <button type="button" data-camera="zoom" aria-label="ซูมมุมมอง">ซูม</button>
+    <button type="button" data-camera="reset" aria-label="รีเซ็ตมุมมอง">มุม</button>
     <button type="button" data-motion="stop" aria-label="หยุด">หยุด</button>
   </div>
   <div id="camera-hint">ลากจอฝั่งขวาเพื่อหมุนมุมมอง</div>
 </div>
 <div id="rotate-screen"><div class="rotate-icon" aria-hidden="true">▯</div><div>หมุนโทรศัพท์เป็นแนวนอน<br>เพื่อเล่น CHAPPIE</div><button type="button" id="rotate-button">เริ่มเล่น</button></div>
-<script src="./game-controls.js?v=6"></script>
+<script src="./game-controls.js?v=7"></script>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

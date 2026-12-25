@@ -6,7 +6,8 @@
   if (!location.pathname.startsWith('/chappie/')) return;
   const state = {
     ready: false, bones: new Map(), base: new Map(), root: null,
-    held: new Set(), stick: { x: 0, y: 0 }, forwardToggle: false, running: false, phase: 0, yaw: 0,
+    held: new Set(), stick: { x: 0, y: 0 }, forwardToggle: false, running: false,
+    crouched: false, zoomed: false, phase: 0, yaw: 0,
     action: null, pose: 'neutral', last: 0,
   };
   const sides = ['L', 'R'];
@@ -32,6 +33,7 @@
     b.quaternion.copy(base).multiply(delta);
   }
   function poseAngles() {
+    if (state.crouched) return { hip: -0.42, knee: 1.10, arms: 0.22, head: 0 };
     if (state.pose === 'guard') return { hip: -0.08, knee: 0.12, arms: 0.56, head: 0 };
     if (state.pose === 'wave_ready') return { hip: 0, knee: 0, arms: 0, wave: 1.08, head: 0 };
     if (state.pose === 'look_left') return { hip: 0, knee: 0, arms: 0, head: 0.55 };
@@ -89,10 +91,10 @@
     if (turn) state.yaw += turn * dt * 1.65;
     const p = poseAngles();
     if (moving) {
-      const amp = running ? .48 : .34, dir = back ? -1 : 1;
+      const amp = state.crouched ? .18 : running ? .48 : .34, dir = back ? -1 : 1;
       for (const [s, phase] of [['L', state.phase], ['R', state.phase + Math.PI]]) {
         const h = dir * amp * Math.cos(phase);
-        const k = .92 * Math.pow(Math.max(0, Math.sin(phase)), 1.35);
+        const k = (state.crouched ? .72 : 0) + .92 * Math.pow(Math.max(0, Math.sin(phase)), 1.35);
         setJoint('Upperleg.3.' + s, h, 0, 0);
         setJoint('Knee.1.' + s, k, 0, 0);
         setJoint('Ankle.3.' + s, -(h + k), 0, 0);
@@ -114,16 +116,17 @@
         }
       }
       model.position.copy(state.root.p);
-      model.position.y += .024 * Math.abs(Math.sin(state.phase * 2));
+      model.position.y += .024 * Math.abs(Math.sin(state.phase * 2)) - (state.crouched ? .24 : 0);
     } else {
       putPose(p);
       model.position.copy(state.root.p);
+      if (state.crouched) model.position.y -= .24;
     }
     const Q = model.quaternion.constructor;
     model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
-    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', moving); badge.textContent = moving ? (running ? 'RUN · moving' : 'WALK · moving') : 'CHAPPIE · ready'; }
-    document.querySelectorAll('[data-motion="walk"], [data-motion="run"]').forEach((b) => {
-      b.classList.toggle('on', b.dataset.motion === 'run' ? running && forward : !running && forward);
+    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', moving); badge.textContent = moving ? (running ? 'RUN · moving' : state.crouched ? 'CROUCH · moving' : 'WALK · moving') : state.crouched ? 'CHAPPIE · crouched' : 'CHAPPIE · ready'; }
+    document.querySelectorAll('[data-motion="walk"], [data-motion="run"], [data-motion="crouch"]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.motion === 'run' ? running && forward : b.dataset.motion === 'crouch' ? state.crouched : !running && forward);
     });
   }
   function beginAction(type) {
@@ -131,6 +134,7 @@
     if (!state.ready) return;
     state.forwardToggle = false;
     state.running = false;
+    state.crouched = false;
     state.action = { type, start: performance.now(), duration: type === 'jump' ? .82 : 1.55,
       position: window.__viewer.model.position.clone(), quaternion: window.__viewer.model.quaternion.clone() };
     const badge = document.getElementById('anim-badge');
@@ -147,10 +151,32 @@
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('button');
     if (!b) return;
-    if (b.dataset.motion === 'walk' || b.dataset.motion === 'run') {
+    if (b.dataset.camera === 'zoom') {
+      const v = window.__viewer;
+      if (v && v.camera && v.controls) {
+        const target = v.controls.target, ratio = state.zoomed ? 1 / .62 : .62;
+        v.camera.position.sub(target).multiplyScalar(ratio).add(target);
+        v.controls.update(); state.zoomed = !state.zoomed; b.classList.toggle('on', state.zoomed);
+      }
+    } else if (b.dataset.camera === 'reset') {
+      const v = window.__viewer;
+      if (v && v.model && v.camera && v.controls) {
+        const V = v.model.position.constructor, target = v.model.position.clone();
+        const maxSize = Math.max(v.size.x, v.size.y, v.size.z), dist = (maxSize * .5) / Math.sin(v.camera.fov * Math.PI / 360) * 1.17;
+        const direction = new V(.62, .22, 1).normalize();
+        v.camera.position.copy(target).addScaledVector(direction, dist);
+        v.controls.target.copy(target); v.controls.update();
+      }
+      state.zoomed = false;
+      const zoom = document.querySelector('[data-camera="zoom"]'); if (zoom) zoom.classList.remove('on');
+    } else if (b.dataset.motion === 'crouch') {
+      state.crouched = !state.crouched;
+      if (state.crouched) state.running = false;
+    } else if (b.dataset.motion === 'walk' || b.dataset.motion === 'run') {
       const run = b.dataset.motion === 'run';
       const same = state.forwardToggle && state.running === run;
       state.forwardToggle = !same; state.running = !same && run;
+      if (run && !same) state.crouched = false;
     } else if (b.dataset.motion === 'jump' || b.dataset.motion === 'flip') beginAction(b.dataset.motion);
     else if (b.dataset.motion === 'stop') stop();
     else if (b.dataset.pose) { state.pose = b.dataset.pose; document.querySelectorAll('[data-pose]').forEach((x) => x.classList.toggle('on', x === b)); }
