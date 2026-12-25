@@ -160,12 +160,10 @@
       }
     } else if (b.dataset.camera === 'reset') {
       const v = window.__viewer;
-      if (v && v.model && v.camera && v.controls) {
-        const V = v.model.position.constructor, target = v.model.position.clone();
-        const maxSize = Math.max(v.size.x, v.size.y, v.size.z), dist = (maxSize * .5) / Math.sin(v.camera.fov * Math.PI / 360) * 1.17;
-        const direction = new V(.62, .22, 1).normalize();
-        v.camera.position.copy(target).addScaledVector(direction, dist);
-        v.controls.target.copy(target); v.controls.update();
+      if (v && v.model && v.setView) {
+        const target = v.model.position.clone();
+        target.y += v.size.y * .5;
+        v.setView('3q', target);
       }
       state.zoomed = false;
       const zoom = document.querySelector('[data-camera="zoom"]'); if (zoom) zoom.classList.remove('on');

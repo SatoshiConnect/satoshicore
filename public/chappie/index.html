@@ -152,7 +152,7 @@
   <div id="camera-hint">ลากจอฝั่งขวาเพื่อหมุนมุมมอง</div>
 </div>
 <div id="rotate-screen"><div class="rotate-icon" aria-hidden="true">▯</div><div>หมุนโทรศัพท์เป็นแนวนอน<br>เพื่อเล่น CHAPPIE</div><button type="button" id="rotate-button">เริ่มเล่น</button></div>
-<script src="./game-controls.js?v=7"></script>
+<script src="./game-controls.js?v=9"></script>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -307,7 +307,8 @@ const VIEWS = {
   'top':   new THREE.Vector3(0.0, 1.0, 0.05),
 };
 
-function setView(name) {
+function setView(name, focus) {
+  if (focus) center.copy(focus);
   const dir = (VIEWS[name] || VIEWS['3q']).clone().normalize();
   const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.17;
   camera.position.copy(center).addScaledVector(dir, dist);
