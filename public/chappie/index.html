@@ -70,18 +70,25 @@
     #stick-knob { position:absolute; z-index:1; left:50%; top:50%; width:62px; height:62px; border-radius:50%; transform:translate(-50%,-50%) translate(var(--stick-x,0px),var(--stick-y,0px)); border:1px solid rgba(255,255,255,.42); background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.35),rgba(45,57,71,.8) 70%); box-shadow:0 4px 16px #0008; pointer-events:none; }
     #touch-actions button { appearance:none; border:1px solid rgba(255,255,255,.24); border-radius:16px; background:rgba(18,22,28,.72); color:#fff; font:700 17px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
     #touch-actions button:active, #touch-actions button.on { background:rgba(56,133,211,.78); }
-    #touch-actions { position:absolute; right:max(14px, env(safe-area-inset-right)); bottom:max(14px, env(safe-area-inset-bottom)); display:flex; align-items:flex-end; gap:7px; pointer-events:auto; }
-    #touch-actions button { min-width:60px; min-height:54px; padding:0 9px; font-size:12px; }
-    #touch-actions [data-motion="jump"] { min-width:76px; min-height:72px; border-radius:22px; background:rgba(25,112,202,.82); }
-    #touch-actions [data-camera="zoom"] { min-width:52px; min-height:48px; border-radius:50%; }
+    #touch-actions { position:absolute; right:max(16px, env(safe-area-inset-right)); bottom:max(16px, env(safe-area-inset-bottom)); display:grid; grid-template-columns:repeat(4,58px); grid-template-rows:50px 62px; align-items:center; gap:6px; pointer-events:auto; }
+    #touch-actions button { appearance:none; width:58px; height:50px; padding:0 5px; border:1px solid rgba(255,255,255,.28); border-radius:17px; background:rgba(18,22,28,.74); color:#fff; font:700 12px/1 system-ui,sans-serif; box-shadow:0 5px 18px #0005; touch-action:none; user-select:none; -webkit-user-select:none; }
+    #touch-actions button:active, #touch-actions button.on { background:rgba(56,133,211,.82); }
+    #touch-actions [data-motion="walk"] { grid-column:1; grid-row:1; }
+    #touch-actions [data-motion="run"] { grid-column:2; grid-row:1; }
+    #touch-actions [data-motion="crouch"] { grid-column:3; grid-row:1; }
+    #touch-actions [data-motion="flip"] { grid-column:4; grid-row:1; }
+    #touch-actions [data-camera="zoom"] { grid-column:1; grid-row:2; width:48px; height:48px; border-radius:50%; }
+    #touch-actions [data-camera="reset"] { grid-column:2; grid-row:2; width:48px; height:48px; border-radius:50%; }
+    #touch-actions [data-motion="stop"] { grid-column:3; grid-row:2; }
+    #touch-actions [data-motion="jump"] { grid-column:4; grid-row:2; width:62px; height:62px; border-radius:50%; background:rgba(25,112,202,.88); font-size:13px; }
     #camera-hint { position:fixed; right:max(20px,env(safe-area-inset-right)); top:50%; transform:translateY(-50%); padding:7px 10px; border-radius:999px; color:#fff9; background:#12161d55; border:1px solid #ffffff22; font:600 10px/1.2 system-ui,sans-serif; pointer-events:none; }
     #anim-badge { top:max(12px, env(safe-area-inset-top)); font-size:10px; padding:5px 10px; }
   }
   @media (max-width: 700px) and (max-height: 600px) and (orientation: landscape) {
-    #touch-actions { gap:4px; }
-    #touch-actions button { min-width:48px; min-height:48px; padding:0 6px; font-size:11px; }
-    #touch-actions [data-motion="jump"] { min-width:58px; min-height:58px; border-radius:19px; }
-    #touch-actions [data-camera="zoom"] { min-width:42px; min-height:42px; }
+    #touch-actions { grid-template-columns:repeat(4,48px); grid-template-rows:43px 54px; gap:4px; }
+    #touch-actions button { width:48px; height:43px; padding:0 3px; font-size:10px; border-radius:14px; }
+    #touch-actions [data-camera="zoom"], #touch-actions [data-camera="reset"] { width:40px; height:40px; }
+    #touch-actions [data-motion="jump"] { width:54px; height:54px; font-size:11px; }
     #touch-pad { width:128px; height:128px; }
     #stick-knob { width:56px; height:56px; }
   }
@@ -152,7 +159,7 @@
   <div id="camera-hint">ลากจอฝั่งขวาเพื่อหมุนมุมมอง</div>
 </div>
 <div id="rotate-screen"><div class="rotate-icon" aria-hidden="true">▯</div><div>หมุนโทรศัพท์เป็นแนวนอน<br>เพื่อเล่น CHAPPIE</div><button type="button" id="rotate-button">เริ่มเล่น</button></div>
-<script src="./game-controls.js?v=9"></script>
+<script src="./game-controls.js?v=18"></script>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -275,6 +282,7 @@ ground.name = 'grass-ground';
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = 0;
 scene.add(ground);
+let contactShadow = null;
 // fade the far ground into the background tone
 scene.fog = new THREE.Fog(0x3b4047, 11, 30);
 
@@ -292,6 +300,7 @@ scene.fog = new THREE.Fog(0x3b4047, 11, 30);
   blob.rotation.x = -Math.PI / 2;
   blob.position.set(0, 0.002, 0.02);
   scene.add(blob);
+  contactShadow = blob;
 }
 
 let model = null, mixer = null, action = null, clip = null, skeleton = null;
@@ -300,7 +309,7 @@ const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
 // front of this model is +Z
 const VIEWS = {
-  '3q':    new THREE.Vector3(0.62, 0.22, 1.0),
+  '3q':    new THREE.Vector3(0.62, 0.22, -1.0),
   'front': new THREE.Vector3(0.0, 0.10, 1.0),
   'side':  new THREE.Vector3(1.0, 0.10, 0.0),
   'back':  new THREE.Vector3(0.0, 0.10, -1.0),
@@ -393,7 +402,7 @@ new GLTFLoader().load('./chappie_hd.glb', (gltf) => {
     ready: true, meshes: gj.meshes.length, tris: Math.round(tris), verts, materials: [...matSet], images: gj.images.length,
     joints, clip: clip ? { name: clip.name, duration: dur, tracks: clip.tracks.length } : null,
     size: { x: size.x, y: size.y, z: size.z }, box: { min: box.min.toArray(), max: box.max.toArray() },
-    setView, camera, controls, model, mixer, action, skeleton, renderer, scene,
+    setView, camera, controls, model, mixer, action, skeleton, renderer, scene, ground, contactShadow,
   };
   ready = true;
     window.__chappieGameReady && window.__chappieGameReady();
