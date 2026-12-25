@@ -6,7 +6,7 @@
   if (!location.pathname.startsWith('/chappie/')) return;
   const state = {
     ready: false, bones: new Map(), base: new Map(), root: null,
-    held: new Set(), forwardToggle: false, running: false, phase: 0, yaw: 0,
+    held: new Set(), stick: { x: 0, y: 0 }, forwardToggle: false, running: false, phase: 0, yaw: 0,
     action: null, pose: 'neutral', last: 0,
   };
   const sides = ['L', 'R'];
@@ -55,9 +55,10 @@
     const v = window.__viewer, model = v.model;
     const held = state.held;
     const badge = document.getElementById('anim-badge');
-    const back = held.has('KeyS');
-    const forward = held.has('KeyW') || state.forwardToggle;
-    const turn = (held.has('KeyA') ? 1 : 0) - (held.has('KeyD') ? 1 : 0);
+    const back = held.has('KeyS') || state.stick.y > .18;
+    const forward = held.has('KeyW') || state.forwardToggle || state.stick.y < -.18;
+    const keyboardTurn = (held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0);
+    const turn = Math.max(-1, Math.min(1, keyboardTurn + state.stick.x));
     const running = state.running || held.has('ShiftLeft') || held.has('ShiftRight');
 
     if (state.action) {
@@ -83,7 +84,7 @@
       return;
     }
 
-    const moving = forward || back || !!turn;
+    const moving = forward || back || Math.abs(turn) > .08;
     if (moving) state.phase += dt * (running ? 14.0 : 8.4);
     if (turn) state.yaw += turn * dt * 1.65;
     const p = poseAngles();
@@ -103,7 +104,8 @@
       if (forward || back) {
         const V = model.position.constructor;
         const heading = new V(0, 0, back ? -1 : 1).applyQuaternion(model.quaternion);
-        const step = (running ? 3.8 : 1.55) * dt;
+        const analogStride = Math.abs(state.stick.y) > .18 ? Math.abs(state.stick.y) : 1;
+        const step = (running ? 3.8 : 1.55) * analogStride * dt;
         const delta = heading.multiplyScalar(step);
         state.root.p.add(delta);
         if (window.__viewer.camera && window.__viewer.controls) {
@@ -137,7 +139,9 @@
   function stop() {
     state.forwardToggle = false; state.running = false; state.held.clear(); state.action = null;
     if (state.ready) { window.__viewer.model.position.copy(state.root.p); window.__viewer.model.quaternion.copy(state.root.q); }
-    document.querySelectorAll('#touch-pad button').forEach((b) => b.classList.remove('held'));
+    state.stick.x = 0; state.stick.y = 0;
+    const knob = document.getElementById('stick-knob');
+    if (knob) { knob.style.setProperty('--stick-x', '0px'); knob.style.setProperty('--stick-y', '0px'); }
     document.querySelectorAll('[data-motion]').forEach((b) => b.classList.remove('on'));
   }
   document.addEventListener('click', (ev) => {
@@ -166,12 +170,26 @@
   }
   window.addEventListener('keydown', keyDown);
   window.addEventListener('keyup', (ev) => state.held.delete(ev.code));
-  window.addEventListener('blur', () => state.held.clear());
-  document.querySelectorAll('#touch-pad [data-game-key]').forEach((b) => {
-    const down = (ev) => { ev.preventDefault(); b.setPointerCapture && b.setPointerCapture(ev.pointerId); state.held.add(b.dataset.gameKey); b.classList.add('held'); };
-    const up = (ev) => { ev.preventDefault(); state.held.delete(b.dataset.gameKey); b.classList.remove('held'); };
-    b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-  });
+  window.addEventListener('blur', () => { state.held.clear(); state.stick.x = 0; state.stick.y = 0; });
+  const pad = document.getElementById('touch-pad'), knob = document.getElementById('stick-knob');
+  if (pad && knob) {
+    const moveStick = (ev) => {
+      const r = pad.getBoundingClientRect(), dx = ev.clientX - (r.left + r.width / 2), dy = ev.clientY - (r.top + r.height / 2);
+      const max = r.width * .34, len = Math.hypot(dx, dy), scale = len > max ? max / len : 1;
+      const x = dx * scale, y = dy * scale;
+      state.stick.x = x / max; state.stick.y = y / max;
+      knob.style.setProperty('--stick-x', x + 'px'); knob.style.setProperty('--stick-y', y + 'px');
+    };
+    const resetStick = (ev) => {
+      if (ev) ev.preventDefault();
+      state.stick.x = 0; state.stick.y = 0;
+      knob.style.setProperty('--stick-x', '0px'); knob.style.setProperty('--stick-y', '0px');
+      if (pad.hasPointerCapture && pad.hasPointerCapture(ev && ev.pointerId)) pad.releasePointerCapture(ev.pointerId);
+    };
+    pad.addEventListener('pointerdown', (ev) => { ev.preventDefault(); pad.setPointerCapture(ev.pointerId); moveStick(ev); });
+    pad.addEventListener('pointermove', (ev) => { if (pad.hasPointerCapture(ev.pointerId)) { ev.preventDefault(); moveStick(ev); } });
+    pad.addEventListener('pointerup', resetStick); pad.addEventListener('pointercancel', resetStick); pad.addEventListener('lostpointercapture', resetStick);
+  }
   const rotate = document.getElementById('rotate-button');
   if (rotate) rotate.addEventListener('click', () => {
     const root = document.documentElement;
