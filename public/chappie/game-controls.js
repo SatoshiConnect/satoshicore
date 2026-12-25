@@ -68,24 +68,23 @@
       const arms = jump ? (p < .20 ? .15 : .86) : 1.0;
       putPose({ hip, knee, arms, wave: arms });
       if (jump) {
-        model.position.copy(state.root.p);
-        model.position.y += .36 * Math.sin(Math.PI * p);
-        model.quaternion.copy(state.root.q);
+        model.position.copy(a.position);
+        model.position.y += .46 * Math.sin(Math.PI * p);
+        model.quaternion.copy(a.quaternion);
       } else {
         const angle = 2 * Math.PI * p, Q = model.quaternion.constructor;
-        model.position.copy(state.root.p);
-        model.position.y += 1.05 - 1.05 * Math.cos(angle);
-        model.position.z -= 1.05 * Math.sin(angle);
-        model.quaternion.copy(qx(Q, angle).multiply(state.root.q));
+        model.position.copy(a.position);
+        model.position.y += .42 * Math.sin(Math.PI * p);
+        model.quaternion.copy(a.quaternion).multiply(qx(Q, angle));
       }
       if (badge) { badge.classList.add('on'); badge.classList.remove('walking'); badge.textContent = jump ? 'JUMP · viewer animation' : 'FLIP · viewer animation'; }
       document.querySelectorAll('[data-motion="jump"], [data-motion="flip"]').forEach((b) => b.classList.toggle('on', b.dataset.motion === a.type));
-      if (p >= 1) { state.action = null; model.position.copy(state.root.p); model.quaternion.copy(state.root.q); }
+      if (p >= 1) { state.action = null; model.position.copy(a.position); model.quaternion.copy(a.quaternion); }
       return;
     }
 
     const moving = forward || back || !!turn;
-    if (moving) state.phase += dt * (running ? 11.2 : 7.0);
+    if (moving) state.phase += dt * (running ? 14.0 : 8.4);
     if (turn) state.yaw += turn * dt * 1.65;
     const p = poseAngles();
     if (moving) {
@@ -99,15 +98,28 @@
         const arm = .24 * Math.sin(phase);
         setJoint('UpperArm.2.' + s, 0, 0, s === 'L' ? arm : -arm);
       }
+      const Q = model.quaternion.constructor;
+      model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
+      if (forward || back) {
+        const V = model.position.constructor;
+        const heading = new V(0, 0, back ? -1 : 1).applyQuaternion(model.quaternion);
+        const step = (running ? 3.8 : 1.55) * dt;
+        const delta = heading.multiplyScalar(step);
+        state.root.p.add(delta);
+        if (window.__viewer.camera && window.__viewer.controls) {
+          window.__viewer.camera.position.add(delta);
+          window.__viewer.controls.target.add(delta);
+        }
+      }
       model.position.copy(state.root.p);
-      model.position.y += .018 * Math.abs(Math.sin(state.phase * 2));
+      model.position.y += .024 * Math.abs(Math.sin(state.phase * 2));
     } else {
       putPose(p);
       model.position.copy(state.root.p);
     }
     const Q = model.quaternion.constructor;
     model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
-    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', moving); badge.textContent = moving ? (running ? 'RUN · viewer animation' : 'WALK · viewer animation') : 'CHAPPIE · manual viewer'; }
+    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', moving); badge.textContent = moving ? (running ? 'RUN · moving' : 'WALK · moving') : 'CHAPPIE · ready'; }
     document.querySelectorAll('[data-motion="walk"], [data-motion="run"]').forEach((b) => {
       b.classList.toggle('on', b.dataset.motion === 'run' ? running && forward : !running && forward);
     });
@@ -117,9 +129,10 @@
     if (!state.ready) return;
     state.forwardToggle = false;
     state.running = false;
-    state.action = { type, start: performance.now(), duration: type === 'jump' ? .82 : 1.55 };
+    state.action = { type, start: performance.now(), duration: type === 'jump' ? .82 : 1.55,
+      position: window.__viewer.model.position.clone(), quaternion: window.__viewer.model.quaternion.clone() };
     const badge = document.getElementById('anim-badge');
-    if (badge) { badge.classList.add('on'); badge.classList.remove('walking'); badge.textContent = type === 'jump' ? 'JUMP · viewer animation' : 'FLIP · viewer animation'; }
+    if (badge) { badge.classList.add('on'); badge.classList.remove('walking'); badge.textContent = type === 'jump' ? 'JUMP' : 'FLIP'; }
   }
   function stop() {
     state.forwardToggle = false; state.running = false; state.held.clear(); state.action = null;
