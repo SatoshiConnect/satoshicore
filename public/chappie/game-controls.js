@@ -5,7 +5,7 @@
   // standalone public /chappie/ viewer only.
   if (!location.pathname.startsWith('/chappie/')) return;
   const state = {
-    ready: false, bones: new Map(), base: new Map(), root: null,
+    ready: false, bones: new Map(), base: new Map(), basePos: new Map(), root: null,
     held: new Set(), stick: { x: 0, y: 0 }, forwardToggle: false, running: false,
     crouched: false, zoomed: false, phase: 0, yaw: 0,
     action: null, pose: 'neutral', last: 0,
@@ -23,14 +23,16 @@
       if (!o.isBone) return;
       state.bones.set(o.name, o);
       state.base.set(o.name, o.quaternion.clone());
+      state.basePos.set(o.name, o.position.clone());
     });
   }
-  function setJoint(name, x, y, z) {
-    const b = state.bones.get(name), base = state.base.get(name);
+  function setJoint(name, x, y, z, offsetY = 0) {
+    const b = state.bones.get(name), base = state.base.get(name), basePos = state.basePos.get(name);
     if (!b || !base) return;
     const E = b.rotation.constructor, Q = b.quaternion.constructor;
     const delta = new Q().setFromEuler(new E(x, y, z, 'XYZ'));
     b.quaternion.copy(base).multiply(delta);
+    if (basePos) { b.position.copy(basePos); b.position.y += offsetY; }
   }
   function poseAngles() {
     if (state.crouched) return { hip: -0.42, knee: 1.10, arms: 0.22, head: 0 };
@@ -61,7 +63,7 @@
     const forward = held.has('KeyW') || state.forwardToggle || state.stick.y < -.18;
     const keyboardTurn = (held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0);
     const turn = Math.max(-1, Math.min(1, keyboardTurn + state.stick.x));
-    const running = state.running || held.has('ShiftLeft') || held.has('ShiftRight');
+    const running = !state.crouched && (state.running || held.has('ShiftLeft') || held.has('ShiftRight'));
 
     if (state.action) {
       const a = state.action, p = Math.max(0, Math.min(1, (now - a.start) / a.duration));
@@ -86,37 +88,47 @@
       return;
     }
 
-    const moving = forward || back || Math.abs(turn) > .08;
-    if (moving) state.phase += dt * (running ? 14.0 : 8.4);
+    const walking = forward || back;
+    const turning = Math.abs(turn) > .08;
+    const moving = walking || turning;
+    const analogStride = Math.abs(state.stick.y) > .18 ? Math.abs(state.stick.y) : 1;
+    const speed = state.crouched ? .75 : running ? 3.0 : 1.3;
+    const strideLength = state.crouched ? 1.0 : running ? 2.32 : 1.70;
+    if (walking) state.phase += dt * (speed * analogStride / strideLength) * Math.PI * 2;
     if (turn) state.yaw += turn * dt * 1.65;
     const p = poseAngles();
-    if (moving) {
-      const amp = state.crouched ? .18 : running ? .48 : .34, dir = back ? -1 : 1;
+    if (walking) {
+      const amp = state.crouched ? .18 : running ? .62 : .44, dir = back ? -1 : 1;
       for (const [s, phase] of [['L', state.phase], ['R', state.phase + Math.PI]]) {
-        const h = dir * amp * Math.cos(phase);
-        const k = (state.crouched ? .72 : 0) + .92 * Math.pow(Math.max(0, Math.sin(phase)), 1.35);
+        // With +Z as forward, negative hip X puts the foot forward. Keep the
+        // knee straight during stance and flex it only while that leg swings.
+        const h = -dir * amp * Math.cos(phase);
+        const swingLift = Math.pow(Math.max(0, -Math.sin(phase)), 1.35);
+        const k = state.crouched ? .72 + .55 * swingLift : (running ? 1.52 : 1.30) * swingLift;
         setJoint('Upperleg.3.' + s, h, 0, 0);
         setJoint('Knee.1.' + s, k, 0, 0);
-        setJoint('Ankle.3.' + s, -(h + k), 0, 0);
-        const arm = .24 * Math.sin(phase);
+        const footLift = swingLift * (state.crouched ? .05 : running ? .18 : .13);
+        setJoint('Ankle.3.' + s, -(h + k), 0, 0, -footLift);
+        const arm = (running ? .55 : .40) * Math.sin(phase);
         setJoint('UpperArm.2.' + s, 0, 0, s === 'L' ? arm : -arm);
       }
       const Q = model.quaternion.constructor;
       model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
-      if (forward || back) {
+      if (walking) {
         const V = model.position.constructor;
         const heading = new V(0, 0, back ? -1 : 1).applyQuaternion(model.quaternion);
-        const analogStride = Math.abs(state.stick.y) > .18 ? Math.abs(state.stick.y) : 1;
-        const step = (running ? 3.8 : 1.55) * analogStride * dt;
+        const step = speed * analogStride * dt;
         const delta = heading.multiplyScalar(step);
         state.root.p.add(delta);
         if (window.__viewer.camera && window.__viewer.controls) {
           window.__viewer.camera.position.add(delta);
           window.__viewer.controls.target.add(delta);
+          if (window.__viewer.ground) window.__viewer.ground.position.add(delta);
+          if (window.__viewer.contactShadow) window.__viewer.contactShadow.position.add(delta);
         }
       }
       model.position.copy(state.root.p);
-      model.position.y += .024 * Math.abs(Math.sin(state.phase * 2)) - (state.crouched ? .24 : 0);
+      model.position.y += (running ? .055 : .035) * Math.abs(Math.sin(state.phase * 2)) - (state.crouched ? .24 : 0);
     } else {
       putPose(p);
       model.position.copy(state.root.p);
@@ -124,7 +136,7 @@
     }
     const Q = model.quaternion.constructor;
     model.quaternion.copy(qy(Q, state.yaw).multiply(state.root.q));
-    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', moving); badge.textContent = moving ? (running ? 'RUN · moving' : state.crouched ? 'CROUCH · moving' : 'WALK · moving') : state.crouched ? 'CHAPPIE · crouched' : 'CHAPPIE · ready'; }
+    if (badge) { badge.classList.toggle('on', true); badge.classList.toggle('walking', walking); badge.textContent = walking ? (running ? 'RUN · moving' : state.crouched ? 'CROUCH · moving' : 'WALK · moving') : turning ? 'TURNING' : state.crouched ? 'CHAPPIE · crouched' : 'CHAPPIE · ready'; }
     document.querySelectorAll('[data-motion="walk"], [data-motion="run"], [data-motion="crouch"]').forEach((b) => {
       b.classList.toggle('on', b.dataset.motion === 'run' ? running && forward : b.dataset.motion === 'crouch' ? state.crouched : !running && forward);
     });
