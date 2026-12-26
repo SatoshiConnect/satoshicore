@@ -214,29 +214,27 @@ test('security, terms and privacy pages ship and are linked from the footer', ()
   }
 });
 
-test('Google sign-in disclosures, setup UI, and targeted CSP ship in the static export', () => {
+test('Google custody disclosures, setup UI, and targeted CSP ship in the static export', () => {
   const privacy = readFileSync(join(OUT, 'privacy/index.html'), 'utf8');
-  assert.match(privacy, /website account sign-in is required to open the wallet/i);
-  assert.doesNotMatch(privacy, /Google sign-in is optional|wallet also opens without a website account|sign-in optionally identifies/i);
-  assert.match(privacy, /Signing out ends that session/);
+  assert.match(privacy, /Google-linked web wallet/);
+  assert.match(privacy, /verified Google provider identity/);
+  assert.doesNotMatch(privacy, /website account sign-in is not wallet custody|key stays only on this device/i);
+  assert.match(privacy, /Signing out locks and clears the active browser session/);
   assert.match(privacy, /does not request Gmail mailbox access/);
-  // Sign-in itself sends no wallet data; a public address is stored only when
-  // the user links one, and the disclosure has to say both things.
-  assert.match(privacy, /does not send the wallet name, seed, password, balance or history/);
-  assert.match(privacy, /a wallet address is stored only if you choose to link one/);
+  assert.match(privacy, /encrypted copy and returns the seed to the authenticated web wallet over HTTPS/);
+  assert.match(privacy, /SatoshiCore operators can decrypt and recover this key/);
+  assert.match(privacy, /This optional watch-only link is separate from the Google-linked custodial wallet/);
   assert.match(privacy, /Remember this device/);
-  assert.match(privacy, /never unlocks the wallet/);
-  assert.match(privacy, /Do not enable it on a shared device/);
-  assert.match(privacy, /Linked wallet address \(optional\)/);
-  assert.match(privacy, /Wallet address link \(only when you link one\)/);
-  assert.match(privacy, /Device unlock \(only if you turn it on\)/);
+  assert.match(privacy, /also enables wallet recovery until you sign out/);
+  assert.match(privacy, /Watch-only wallet address link/);
+  assert.match(privacy, /Device-unlock copy \(optional\)/);
   assert.match(privacy, /no face or fingerprint image\/template is available to or sent by this site/i);
   const security = readFileSync(join(OUT, 'security/index.html'), 'utf8');
   const terms = readFileSync(join(OUT, 'terms/index.html'), 'utf8');
-  assert.match(terms, /website account sign-in is required/i);
-  assert.doesNotMatch(terms, /Google sign-in is optional|wallet also opens without an account/i);
-  assert.match(security, /website account sign-in is not wallet custody/i);
-  assert.doesNotMatch(security, /Google sign-in is optional|wallet also opens without a website account/i);
+  assert.match(terms, /zero-balance, zero-fee self-open/);
+  assert.match(terms, /does not impose a fixed 200,000,000 NSAT first deposit/);
+  assert.match(security, /verified Google provider identity/);
+  assert.doesNotMatch(security, /website account sign-in is not wallet custody|signing never survives a reload/i);
   assert.match(security, /Optional device unlock/);
   assert.match(security, /Face ID, fingerprint, Windows Hello/);
 
@@ -245,15 +243,19 @@ test('Google sign-in disclosures, setup UI, and targeted CSP ship in the static 
     .map((f) => readFileSync(f, 'utf8'))
     .join('\n');
   assert.match(clientBundles, /Website account/);
-  assert.match(clientBundles, /This does not unlock, back up, or sync your NSAT wallet/);
+  assert.match(clientBundles, /Sign in with Google to open and recover the web wallet linked to this account/);
   assert.match(clientBundles, /Account sign-in is not configured in this build/);
   assert.match(clientBundles, /wallet cannot be opened until it is enabled/);
   assert.match(clientBundles, /Remember this device/);
-  assert.match(clientBundles, /stay signed in to this website on this browser/);
+  assert.match(clientBundles, /stay signed in on this browser/);
   assert.match(clientBundles, /Set up Face ID \/ device unlock/);
   assert.match(clientBundles, /Unlock with this device/);
   assert.match(clientBundles, /Watch only/);
-  assert.match(clientBundles, /sending still needs the wallet password and key on the device that signs/);
+  assert.match(clientBundles, /to be unlocked with Google or its existing device key/);
+  assert.match(clientBundles, /Activate wallet for free/);
+  assert.match(clientBundles, /Open it now with a zero balance and zero network fee/);
+  assert.match(clientBundles, /No 200,000,000 NSAT deposit or separate password is required/);
+  assert.match(clientBundles, /Free wallet opening submitted/);
 
   const home = readFileSync(join(OUT, 'index.html'), 'utf8');
   const csp = home.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1]

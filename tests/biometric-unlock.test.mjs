@@ -154,7 +154,8 @@ test('tampering, wrong wallet address, absent setup and cancellation fail closed
     await assert.rejects(() => unlockWithBiometric('wallet-a', wrongAddress), /does not match this wallet/);
 
     const state = JSON.parse(records.get(STORE_KEY));
-    state.wallets['wallet-a'].box = state.wallets['wallet-a'].box.slice(0, -1) + 'A';
+    const box = state.wallets['wallet-a'].box;
+    state.wallets['wallet-a'].box = `${box[0] === 'A' ? 'B' : 'A'}${box.slice(1)}`;
     records.set(STORE_KEY, JSON.stringify(state));
     await assert.rejects(() => unlockWithBiometric('wallet-a', ADDRESS), /Device unlock failed/);
   } finally {

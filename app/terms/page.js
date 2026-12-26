@@ -9,33 +9,33 @@ import PageHeader from '../../components/PageHeader';
 export const metadata = {
   title: 'Terms — NSAT Wallet (draft)',
   description:
-    'Draft terms for the non-custodial NSAT wallet: no custody, no investment offer, no warranty. Awaiting legal review.'
+    'Draft terms for the Google-linked custodial NSAT web wallet. No investment offer or warranty. Awaiting legal review.'
 };
 
 const SECTIONS = [
   {
     title: 'What this software is',
     body: [
-      'An independent, non-commercial study project. The wallet is non-custodial: it generates and encrypts keys on your device and signs locally. No company, operator or developer holds your keys, funds, or the ability to move them. A website account sign-in is required to open the wallet and identifies the website session; it does not unlock, sync or recover a wallet. Signing out ends that session; you may choose to remember the sign-in on this browser, but it does not unlock the wallet. There is no wallet-key login or recovery service.'
+      'The Google-linked web wallet is custodial. SatoshiCore stores each signing key encrypted on its wallet service and can recover it for the Google account that owns it. The web wallet restores that key after Google sign-in and signs transactions in the browser after your review. Native and extension wallet builds may use separate device-only keys. The Google-linked web wallet is not equivalent to a self-custody wallet.'
     ]
   },
   {
-    title: 'Not an offer, not advice, no custody',
+    title: 'Not an offer or advice',
     body: [
-      'Nothing here is a sale, presale, token offering, investment solicitation, guaranteed return, or financial, legal or tax advice. The wallet does not exchange or swap NSAT for any currency, process merchant payments, or hold funds on your behalf.'
+      'Nothing here is a sale, presale, token offering, investment solicitation, guaranteed return, or financial, legal or tax advice. The wallet does not exchange or swap NSAT for any currency or process merchant payments. For the Google-linked web wallet, SatoshiCore holds an encrypted copy of the signing key and can recover it; the service operator therefore has the technical ability to access and control those wallet funds.'
     ]
   },
   {
     title: 'Your responsibility',
     body: [
-      'You alone hold the wallet seed and password. Google website sign-in is a separate website identity session and cannot recover wallet access. If the seed/password are lost, or a device is lost, reset or compromised, nobody — including the project — can recover the funds at that address.',
+      'Protect your Google account and sign-in sessions. Anyone who gains access to that account or to the wallet service may be able to recover and control the linked wallet. Existing device-only wallets require their seed/password to be migrated; Google cannot reconstruct a key that has never been backed up to the custody service.',
       'A signed transaction is final: the ledger records it whether or not the recipient was correct. Verify address and amount on the confirmation screen before signing.'
     ]
   },
   {
     title: 'Fees and network rules',
     body: [
-      'Every operation costs the network base fee read from the live ledger at signing time (currently 10 NSAT), and a new account must meet the ledger reserve on its first deposit. Fee and reserve values belong to Mainnet: this software reports them, it does not set them.'
+      'Account opening, reserve and transaction fees follow the live Mainnet policy. When the network explicitly permits a zero-balance, zero-fee self-open, the wallet lets its owner review and sign that operation; otherwise it reports the live requirement and does not submit an activation transaction. The app does not impose a fixed 200,000,000 NSAT first deposit.'
     ]
   },
   {
@@ -60,7 +60,7 @@ export default function TermsPage() {
       <PageHeader
         eyebrow="NSAT · legal"
         title="Terms of use"
-        lead="Draft disclosure for the non-custodial wallet. Not yet reviewed by a lawyer."
+        lead="Draft disclosure for the Google-linked custodial web wallet. Not yet reviewed by a lawyer."
         actions={
           <>
             <Link href="/privacy/" className="button secondary">Privacy</Link>

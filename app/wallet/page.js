@@ -4,7 +4,7 @@ import './wallet.css';
 export const metadata = {
   title: 'NSAT Wallet — SatoshiCore',
   description:
-    'The NSAT Web Wallet, the same wallet as the SatoshiCore iPhone app. Keys are generated and encrypted in your browser; the gateway only relays signed transactions.',
+    'The SatoshiCore Google-linked web wallet. Its encrypted recovery key follows your Google account across devices; review every transaction before confirming.',
 };
 
 export default function WalletPage() {

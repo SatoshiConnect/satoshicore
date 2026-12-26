@@ -329,9 +329,9 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
       <section className="nw-card nw-gate" aria-labelledby="nw-gate-title">
         <h2 id="nw-gate-title" style={{ color: 'var(--text)' }}>Open your wallet</h2>
         <p className="nw-small nw-dim" style={{ margin: '8px 0 14px' }}>
-          Sign in to your website account to open wallets on this device. Signing out locks
-          the wallet and clears this session, so the next person starts here instead of in
-          your wallet.
+          Sign in with Google to open the wallet linked to your account on this device.
+          Signing out locks it and clears the active session. SatoshiCore can recover the
+          encrypted web-wallet key for this Google account.
         </p>
         {sessionExpiredNotice ? (
           <p className="nw-small nw-dim" role="status" style={{ margin: '0 0 12px' }}>
@@ -364,7 +364,7 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
                 style={{ marginTop: 2, width: 'auto' }} />
               <span>
                 <strong>Remember this device</strong>
-                <span className="nw-dim"> — stay signed in on this browser. Do not use on a shared device. This does not remember the wallet password or unlock the wallet.</span>
+                <span className="nw-dim"> — stay signed in on this browser. Do not use on a shared device. This also allows this browser to reopen your Google-linked wallet.</span>
               </span>
             </label>
             <EmailAccount variant="gate" />
@@ -372,8 +372,9 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
         )}
         {error ? <p className="nw-small nw-google-error" role="alert">{error}</p> : null}
         <p className="nw-small nw-dim" style={{ margin: '12px 0 0' }}>
-          Your encrypted wallet stays on this device and is never uploaded; the website account
-          only identifies the session. Signing out deletes no wallet.
+          The Google-linked web wallet is custodial: its encrypted signing key is stored by
+          SatoshiCore and restored after Google sign-in. Signing out locks this browser but
+          does not delete the wallet.
         </p>
       </section>
     );
@@ -410,8 +411,8 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
     <section className="nw-card nw-google-account" aria-labelledby="nw-google-account-title">
       <h2 id="nw-google-account-title" style={{ color: 'var(--text)' }}>Website account</h2>
       <p className="nw-small nw-dim" style={{ margin: '8px 0 12px' }}>
-        Sign in with Google to identify your website session. This does not unlock,
-        back up, or sync your NSAT wallet; its password and signing key stay separate.
+        Sign in with Google to open and recover the web wallet linked to this account.
+        SatoshiCore stores its signing key encrypted and can recover it; this is a custodial wallet.
       </p>
       {!configured ? (
         <div className="nw-small nw-dim" role="status">
@@ -439,7 +440,7 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
               disabled={busy} style={{ marginTop: 2, width: 'auto' }} />
             <span>
               <strong>Remember this device</strong>
-              <span className="nw-dim"> — stay signed in to this website on this browser. Do not use on a shared device. This does not unlock the wallet or remember its password.</span>
+              <span className="nw-dim"> — stay signed in on this browser. Do not use on a shared device. This also allows this browser to reopen your Google-linked wallet.</span>
             </span>
           </label>
         </>
@@ -452,7 +453,7 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
               disabled={busy} style={{ marginTop: 2, width: 'auto' }} />
             <span>
               <strong>Remember this device</strong>
-              <span className="nw-dim"> — stay signed in to this website on this browser. Do not use on a shared device. This does not unlock the wallet or remember its password.</span>
+              <span className="nw-dim"> — stay signed in on this browser. Do not use on a shared device. This also allows this browser to reopen your Google-linked wallet.</span>
             </span>
           </label>
           <p className="nw-small nw-dim" style={{ margin: '6px 0 0' }}>
@@ -507,7 +508,7 @@ export default function GoogleAccount({ variant = 'card' } = {}) {
               + `balance and receive screen work after signing in on another device — one account `
               + `can link up to ${MAX_LINKED_ADDRESSES} wallets. An address is public and cannot `
               + 'move funds, so this is not backup or recovery: sending still needs the wallet '
-              + 'password and key on the device that signs. No balance, history, wallet name or '
+              + 'to be unlocked with Google or its existing device key. No balance, history, wallet name or '
               + 'seed is stored, and Remove deletes that one entry.'}
           </p>
           {linked.length < MAX_LINKED_ADDRESSES ? (

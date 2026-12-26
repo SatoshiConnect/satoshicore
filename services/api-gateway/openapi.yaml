@@ -4,11 +4,12 @@ info:
   version: "1.0.0"
   description: |
     Read-only chain proxy plus signed-envelope relay for SatoshiCore (NSAT).
-    The gateway holds no key material; transaction signing is client-side and
-    only already-signed base64 XDR envelopes are submitted. Administrative
-    core endpoints are unreachable through this gateway by design (strict
-    route allowlist). All monetary fields are plain decimal strings — never
-    floats (128-bit exactness).
+    The optional Google-linked custody route stores wallet seeds encrypted at
+    rest and returns them only to an authenticated account over HTTPS. Other
+    wallet transaction flows sign client-side and submit already-signed base64
+    XDR envelopes. Administrative core endpoints are unreachable through this
+    gateway by design (strict route allowlist). All monetary fields are plain
+    decimal strings — never floats (128-bit exactness).
 servers:
   - url: https://{host}
     variables:
@@ -68,6 +69,127 @@ paths:
                   serverTime: { type: string, nullable: true }
                   network: { type: string }
       security: []
+  /api/v1/sponsorship/policy:
+    get:
+      operationId: sponsorshipPolicy
+      summary: Read legacy sponsorship and direct wallet-open policy
+      description: >
+        The legacy top-level `protocolVersion` is the active ledger protocol,
+        not the newest protocol supported by the Core binary. The additive
+        `walletOpen.protocolVersion` repeats that ledger value. Sponsorship
+        availability and its established thresholds are preserved. Direct
+        zero-fee self-open is available only on the exact Mainnet identity and
+        ledger protocol 16 or newer.
+      responses:
+        "200":
+          description: Current policy; unavailable values fail closed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, requiredProtocol, zeroReserveProtocol, selfOpenProtocol, selfOpenAvailable, protocolVersion, baseReserve, reservePerAccount, sponsorshipRequired, available, walletOpen]
+                properties:
+                  enabled: { type: boolean, description: Legacy sponsorship opt-in }
+                  requiredProtocol: { type: integer, description: Minimum ledger protocol for sponsorship }
+                  zeroReserveProtocol: { type: integer }
+                  selfOpenProtocol: { type: integer }
+                  selfOpenAvailable: { type: boolean }
+                  protocolVersion: { type: integer, nullable: true, description: Live ledger protocol }
+                  baseReserve: { type: integer, nullable: true }
+                  reservePerAccount: { type: string, nullable: true }
+                  sponsorshipRequired: { type: boolean }
+                  available: { type: boolean, description: Legacy enabled and ledger-protocol-gated sponsorship availability }
+                  walletOpen:
+                    type: object
+                    required: [protocolVersion, selfOpenProtocol, zeroReserveProtocol, reservePerAccount, sponsorshipRequired, selfOpenAvailable]
+                    properties:
+                      protocolVersion: { type: integer, nullable: true, description: Live ledger protocol version }
+                      selfOpenProtocol: { type: integer }
+                      zeroReserveProtocol: { type: integer }
+                      reservePerAccount: { type: string, nullable: true, example: "0" }
+                      sponsorshipRequired: { type: boolean, example: false }
+                      selfOpenAvailable: { type: boolean }
+        "503":
+          description: Core node unavailable or policy response malformed
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502":
+          description: Core node unreachable
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+      security: []
+  /api/v1/custody/wallet:
+    get:
+      operationId: recoverGoogleWallet
+      summary: Recover the authenticated Google account's wallet
+      description: >
+        Requires a Firebase Google ID token or a short-lived, single-use Chat
+        bridge bearer token. Returns the wallet seed over HTTPS; the gateway
+        operator can decrypt its encrypted-at-rest custody record. Treat the
+        seed response as highly sensitive and never log or persist it client-side
+        beyond the established wallet recovery flow.
+      security:
+        - BearerToken: []
+      responses:
+        "200":
+          description: Existing wallet for the authenticated Google identity
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustodyWallet" }
+        "401":
+          description: Missing, invalid, expired, or replayed identity token
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No wallet exists for this identity
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: Per-identity request limit reached
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: Custody not configured or unavailable
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    post:
+      operationId: provisionGoogleWallet
+      summary: Provision or import a wallet for the authenticated Google identity
+      description: >
+        With an empty body, creates a wallet if none exists and otherwise
+        returns the existing wallet. An optional seed and address imports an
+        existing wallet without changing its address. Requires the same bearer
+        authentication as GET. Seed material is encrypted at rest but returned
+        in the response, so use HTTPS and handle it as highly sensitive data.
+      security:
+        - BearerToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                seed: { type: string, maxLength: 64, description: Optional legacy seed import }
+                address: { type: string, pattern: "^G[A-Z2-7]{55}$", description: Required to verify a seed import }
+      responses:
+        "200":
+          description: Existing wallet returned without changing its address
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustodyWallet" }
+        "201":
+          description: Wallet created or imported
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustodyWallet" }
+        "400":
+          description: Malformed request or invalid seed/address import
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          description: Missing, invalid, expired, or replayed identity token
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: Per-identity request limit reached
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: Custody not configured or unavailable
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/explorer/snapshot:
     get:
       operationId: explorerSnapshot
@@ -228,7 +350,19 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
       security: []
 components:
+  securitySchemes:
+    BearerToken:
+      type: http
+      scheme: bearer
+      description: Firebase Google ID token or a one-use Chat custody bridge token
   schemas:
+    CustodyWallet:
+      type: object
+      required: [address, seed]
+      properties:
+        address: { type: string, pattern: "^G[A-Z2-7]{55}$" }
+        seed: { type: string, maxLength: 64, description: Sensitive secret seed; never log or expose in URLs }
+        created: { type: boolean }
     Error:
       type: object
       required: [error]
